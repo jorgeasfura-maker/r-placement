@@ -240,10 +240,19 @@ async function loadInterview() {
         <button class="btn primary" id="ivSave">Guardar y seguir</button>
         <button class="btn ghost" id="ivSkip">Saltar</button></div>`;
       const send = async (answer) => {
-        await api("/api/interview/answer", { method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ question_id: q.id, answer }) });
-        loadInterview();
+        try {
+          await api("/api/interview/answer", { method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ question_id: q.id, answer }) });
+          localStorage.removeItem("rp_iv_" + q.id);
+          loadInterview();
+        } catch (e) {
+          // No se pierde lo escrito: queda en el cuadro y guardado en este navegador.
+          if (answer) localStorage.setItem("rp_iv_" + q.id, answer);
+          alertBox(`No se guardó tu respuesta: ${e.message}`);
+        }
       };
+      $("#ivAnswer").value = localStorage.getItem("rp_iv_" + q.id) || "";
+      $("#ivAnswer").oninput = () => localStorage.setItem("rp_iv_" + q.id, $("#ivAnswer").value);
       $("#ivSave").onclick = () => { const a = $("#ivAnswer").value.trim(); if (a) send(a); };
       $("#ivSkip").onclick = () => send(null);
     }
@@ -257,6 +266,12 @@ async function loadInterview() {
     $("#ivReset").onclick = async () => { if (confirmReset()) { await api("/api/interview/reset", { method: "POST" }); loadInterview(); } };
     $("#ivSynth").onclick = synthesize;
   } catch (e) { $("#ivBox").innerHTML = `<p class="warn">${esc(e.message)}</p>`; }
+}
+function alertBox(text) {
+  const box = $("#ivBox .card");
+  let el = box && box.querySelector(".ivErr");
+  if (box && !el) { el = document.createElement("p"); el.className = "warn ivErr"; box.appendChild(el); }
+  if (el) el.textContent = text;
 }
 function confirmReset() { return $("#ivReset").dataset.armed === "1" || (($("#ivReset").dataset.armed = "1"), ($("#ivReset").textContent = "Toca otra vez para borrar tus respuestas"), false); }
 
