@@ -1,0 +1,122 @@
+"""API y app web de R-PLACEMENT (v1: WhatsApp por compartir y copiar)."""
+
+from __future__ import annotations
+
+import hmac
+from pathlib import Path
+from typing import Literal
+
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from . import style, whatsapp_import
+from .config import Settings, get_settings
+from .db import Store
+from .drafter import ClaudeLLM, Drafter
+
+STATIC = Path(__file__).parent / "static"
+MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+
+
+class DraftIn(BaseModel):
+    contact: str = Field(min_length=1, max_length=200)
+    message: str = Field(min_length=1, max_length=8000)
+
+class FeedbackIn(BaseModel):
+    outcome: Literal["sent_as_is", "edited", "discarded"]
+    final_text: str | None = Field(default=None, max_length=8000)
+
+class RuleIn(BaseModel):
+    text: str = Field(min_length=3, max_length=500)
+
+
+def create_app(settings: Settings | None = None, store: Store | None = None, llm=None) -> FastAPI:
+    settings = settings or get_settings()
+    if not settings.app_token:
+        raise RuntimeError("Define APP_TOKEN antes de iniciar la app.")
+    store = store or Store(settings.db_path)
+    drafter_ = Drafter(store, llm or ClaudeLLM(settings.model), settings.owner_name or "el usuario")
+
+    app = FastAPI(title="R-PLACEMENT", version="0.1.0")
+
+    def auth(authorization: str = Header(default="")) -> None:
+        token = authorization.removeprefix("Bearer ").strip()
+        if not hmac.compare_digest(token.encode(), settings.app_token.encode()):
+            raise HTTPException(401, "Token inválido")
+
+    @app.get("/api/health")
+    def health():
+        return {"ok": True}
+
+    @app.post("/api/import", dependencies=[Depends(auth)])
+    async def import_chat(
+        file: UploadFile = File(...),
+        owner: str = Form(default=""),
+        contact: str = Form(default=""),
+    ):
+        raw_bytes = await file.read(MAX_UPLOAD_BYTES + 1)
+        if len(raw_bytes) > MAX_UPLOAD_BYTES:
+            raise HTTPException(413, "Archivo demasiado grande")
+        raw = raw_bytes.decode("utf-8", errors="replace")
+        owner = owner or settings.owner_name
+        people = whatsapp_import.senders(raw)
+        if not owner or owner.lower() not in (p.lower() for p in people):
+            raise HTTPException(400, {"error": "No encontré tu nombre en el chat", "senders": people})
+        pairs, own = whatsapp_import.build_pairs(raw, owner)
+        others = [p for p in people if p.lower() != owner.lower()]
+        contact_name = contact or (others[0] if len(others) == 1 else "grupo")
+        n = store.add_import(contact_name, pairs, own)
+        return {"contact": contact_name, "pairs": n, "own_messages": len(own)}
+
+    @app.get("/api/profile", dependencies=[Depends(auth)])
+    def profile(contact: str | None = None):
+        fp = style.fingerprint(store.own_texts(contact), store.delays(contact))
+        return {"fingerprint": fp, "description": style.describe(fp), "contacts": store.contacts()}
+
+    @app.post("/api/draft", dependencies=[Depends(auth)])
+    def draft(body: DraftIn):
+        try:
+            return drafter_.draft(body.contact.strip(), body.message.strip())
+        except RuntimeError as e:
+            raise HTTPException(422, str(e)) from e
+
+    @app.post("/api/drafts/{draft_id}/feedback", dependencies=[Depends(auth)])
+    def feedback(draft_id: int, body: FeedbackIn):
+        if body.outcome != "discarded" and not body.final_text:
+            raise HTTPException(400, "Falta el texto que enviaste")
+        try:
+            store.record_feedback(draft_id, body.final_text, body.outcome)
+        except KeyError:
+            raise HTTPException(404, "Borrador no encontrado")
+        return {"ok": True}
+
+    @app.get("/api/stats", dependencies=[Depends(auth)])
+    def stats():
+        return store.stats()
+
+    @app.get("/api/rules", dependencies=[Depends(auth)])
+    def list_rules():
+        return store.rules()
+
+    @app.post("/api/rules", dependencies=[Depends(auth)])
+    def add_rule(body: RuleIn):
+        return {"id": store.add_rule(body.text.strip())}
+
+    @app.delete("/api/rules/{rule_id}", dependencies=[Depends(auth)])
+    def delete_rule(rule_id: int):
+        store.delete_rule(rule_id)
+        return {"ok": True}
+
+    @app.post("/api/rules/suggest", dependencies=[Depends(auth)])
+    def suggest_rules():
+        return {"suggestions": drafter_.suggest_rules()}
+
+    # App web: la ruta /share recibe lo que compartes desde WhatsApp (Web Share Target).
+    @app.get("/share")
+    def share():
+        return FileResponse(STATIC / "index.html")
+
+    app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")
+    return app

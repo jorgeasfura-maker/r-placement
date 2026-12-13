@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="es-CL">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>R-PLACEMENT</title>
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/icon.svg">
+<meta name="theme-color" content="#1f6f5c">
+<style>
+  :root { --ink:#1b1f1e; --muted:#5d6664; --line:#d9dfdd; --accent:#1f6f5c; --warn:#a1530b; --bg:#f6f8f7; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:var(--accent); color:#fff; padding:14px 16px; display:flex; justify-content:space-between; align-items:center; }
+  header h1 { font-size:18px; margin:0; letter-spacing:.5px; }
+  nav { display:flex; gap:4px; padding:8px; background:#fff; border-bottom:1px solid var(--line); overflow-x:auto; }
+  nav button { border:0; background:none; padding:8px 12px; border-radius:8px; font:inherit; color:var(--muted); cursor:pointer; white-space:nowrap; }
+  nav button.on { background:#e6f1ee; color:var(--accent); font-weight:600; }
+  main { max-width:640px; margin:0 auto; padding:16px; }
+  section { display:none; } section.on { display:block; }
+  label { display:block; font-size:14px; color:var(--muted); margin:12px 0 4px; }
+  input, textarea, select { width:100%; padding:10px 12px; border:1px solid var(--line); border-radius:10px; font:inherit; background:#fff; }
+  textarea { min-height:110px; resize:vertical; }
+  .btn { display:inline-block; border:0; border-radius:10px; padding:11px 16px; font:inherit; font-weight:600; cursor:pointer; margin:12px 8px 0 0; }
+  .primary { background:var(--accent); color:#fff; } .ghost { background:#fff; border:1px solid var(--line); color:var(--ink); }
+  .card { background:#fff; border:1px solid var(--line); border-radius:12px; padding:14px; margin-top:16px; }
+  .reply { white-space:pre-wrap; font-size:17px; background:#e7f6ee; border-radius:10px; padding:12px; }
+  .alt { white-space:pre-wrap; border-top:1px solid var(--line); padding:8px 0; cursor:pointer; }
+  .warn { color:var(--warn); font-weight:600; } .muted { color:var(--muted); font-size:14px; }
+  .pill { display:inline-block; font-size:12px; padding:2px 8px; border-radius:99px; background:#eef1f0; margin-right:4px; }
+  pre { white-space:pre-wrap; font:14px/1.5 ui-monospace, monospace; }
+  li { margin:6px 0; }
+</style>
+</head>
+<body>
+<header><h1>R-PLACEMENT</h1><span class="muted" style="color:#d6ebe5" id="who"></span></header>
+<nav>
+  <button data-tab="responder" class="on">Responder</button>
+  <button data-tab="importar">Importar chats</button>
+  <button data-tab="estilo">Mi estilo</button>
+  <button data-tab="reglas">Mis reglas</button>
+  <button data-tab="ajustes">Ajustes</button>
+</nav>
+<main>
+  <section id="responder" class="on">
+    <label for="contact">¿Quién te escribió?</label>
+    <input id="contact" list="contacts" placeholder="Nombre como aparece en WhatsApp">
+    <datalist id="contacts"></datalist>
+    <label for="incoming">Mensaje recibido (compártelo desde WhatsApp o pégalo)</label>
+    <textarea id="incoming"></textarea>
+    <button class="btn primary" id="go">Redactar respuesta</button>
+    <div id="out"></div>
+  </section>
+
+  <section id="importar">
+    <p class="muted">En WhatsApp abre un chat → Más → Exportar chat → Sin archivos. Sube aquí el .txt. Los chats se guardan solo en tu servidor.</p>
+    <label for="file">Archivo exportado (.txt)</label>
+    <input id="file" type="file" accept=".txt,text/plain">
+    <label for="owner">Tu nombre tal como sale en el chat</label>
+    <input id="owner" placeholder="Ej: Jorge">
+    <label for="importContact">Nombre del contacto (opcional)</label>
+    <input id="importContact" placeholder="Se detecta solo si el chat es de dos personas">
+    <button class="btn primary" id="doImport">Importar</button>
+    <div id="importOut"></div>
+  </section>
+
+  <section id="estilo"><div id="profileOut" class="muted">Cargando…</div></section>
+
+  <section id="reglas">
+    <p class="muted">Tus reglas de criterio. El agente las sigue al redactar.</p>
+    <ul id="rulesList"></ul>
+    <label for="ruleText">Nueva regla</label>
+    <input id="ruleText" placeholder="Ej: A clientes nuevos siempre les propongo una llamada primero">
+    <button class="btn primary" id="addRule">Agregar</button>
+    <button class="btn ghost" id="suggest">Proponer reglas a partir de mis correcciones</button>
+    <div id="suggestOut"></div>
+  </section>
+
+  <section id="ajustes">
+    <label for="token">Clave de acceso (APP_TOKEN)</label>
+    <input id="token" type="password">
+    <button class="btn primary" id="saveToken">Guardar</button>
+    <p class="muted">La clave se guarda solo en este dispositivo.</p>
+  </section>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const token = () => localStorage.getItem("rp_token") || "";
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, { ...opts, headers: { ...(opts.headers || {}), Authorization: "Bearer " + token() } });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail || body));
+  return body;
+}
+
+function show(tab) {
+  document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
+  document.querySelectorAll("section").forEach((s) => s.classList.toggle("on", s.id === tab));
+  if (tab === "estilo") loadProfile();
+  if (tab === "reglas") loadRules();
+}
+document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => show(b.dataset.tab)));
+
+// Texto compartido desde WhatsApp llega como /share?text=...
+const params = new URLSearchParams(location.search);
+const shared = [params.get("title"), params.get("text")].filter(Boolean).join("\n");
+if (shared) $("#incoming").value = shared;
+if (!token()) show("ajustes");
+
+$("#saveToken").onclick = () => { localStorage.setItem("rp_token", $("#token").value.trim()); show("responder"); loadContacts(); };
+
+async function loadContacts() {
+  try {
+    const p = await api("/api/profile");
+    $("#contacts").innerHTML = p.contacts.map((c) => `<option value="${esc(c.contact)}">`).join("");
+  } catch {}
+}
+
+$("#go").onclick = async () => {
+  const out = $("#out");
+  out.innerHTML = '<p class="muted">Redactando…</p>';
+  try {
+    const d = await api("/api/draft", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ contact: $("#contact").value, message: $("#incoming").value }) });
+    out.innerHTML = `<div class="card">
+      ${d.warning ? `<p class="warn">${esc(d.warning)}</p>` : ""}
+      <span class="pill">${esc(d.category)}</span><span class="pill">estilo ${esc(d.style_scope)}</span>
+      <p class="reply" id="best">${esc(d.reply)}</p>
+      ${d.doubts ? `<p class="warn">Duda: ${esc(d.doubts)}</p>` : ""}
+      <button class="btn primary" id="copy">Copiar</button>
+      <details><summary class="muted">Otras versiones</summary>${d.alternatives.map((a) => `<div class="alt">${esc(a.text)}</div>`).join("")}</details>
+      <label for="final">Lo que enviaste (edítalo si lo cambiaste)</label>
+      <textarea id="final">${esc(d.reply)}</textarea>
+      <button class="btn primary" data-o="sent">Lo envié</button>
+      <button class="btn ghost" data-o="discarded">Descartar</button>
+    </div>`;
+    out.querySelectorAll(".alt").forEach((el) => el.onclick = () => { $("#best").textContent = el.textContent; $("#final").value = el.textContent; });
+    $("#copy").onclick = async () => { await navigator.clipboard.writeText($("#best").textContent); $("#copy").textContent = "Copiado"; };
+    out.querySelectorAll("[data-o]").forEach((b) => b.onclick = async () => {
+      const final = $("#final").value.trim();
+      const outcome = b.dataset.o === "discarded" ? "discarded" : (final === d.reply.trim() ? "sent_as_is" : "edited");
+      await api(`/api/drafts/${d.id}/feedback`, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ outcome, final_text: outcome === "discarded" ? null : final }) });
+      out.innerHTML = `<p class="muted">Guardado (${outcome === "sent_as_is" ? "enviado tal cual" : outcome === "edited" ? "editado: aprendo de tu cambio" : "descartado"}).</p>`;
+      $("#incoming").value = "";
+    });
+  } catch (e) { out.innerHTML = `<p class="warn">${esc(e.message)}</p>`; }
+};
+
+$("#doImport").onclick = async () => {
+  const f = $("#file").files[0];
+  if (!f) return;
+  const fd = new FormData();
+  fd.append("file", f); fd.append("owner", $("#owner").value); fd.append("contact", $("#importContact").value);
+  try {
+    const r = await api("/api/import", { method: "POST", body: fd });
+    $("#importOut").innerHTML = `<p>Listo: ${r.pairs} ejemplos de respuesta y ${r.own_messages} mensajes tuyos con ${esc(r.contact)}.</p>`;
+    loadContacts();
+  } catch (e) { $("#importOut").innerHTML = `<p class="warn">${esc(e.message)}</p>`; }
+};
+
+async function loadProfile() {
+  try {
+    const p = await api("/api/profile");
+    const stats = await api("/api/stats");
+    $("#profileOut").innerHTML = `<div class="card"><h3>Así escribes</h3><pre>${esc(p.description)}</pre></div>
+      <div class="card"><h3>Aprobación por contacto</h3>${Object.entries(stats).map(([c, s]) =>
+        `<p>${esc(c)}: ${Math.round(s.approval_rate * 100)}% enviado sin cambios (${s.sent_as_is + s.edited + s.discarded} borradores)</p>`).join("") || '<p class="muted">Aún no hay borradores revisados.</p>'}</div>`;
+  } catch (e) { $("#profileOut").innerHTML = `<p class="warn">${esc(e.message)}</p>`; }
+}
+
+async function loadRules() {
+  try {
+    const rules = await api("/api/rules");
+    $("#rulesList").innerHTML = rules.map((r) => `<li>${esc(r.text)} <button class="btn ghost" style="margin:0 0 0 8px;padding:4px 8px" data-del="${r.id}">Quitar</button></li>`).join("");
+    $("#rulesList").querySelectorAll("[data-del]").forEach((b) => b.onclick = async () => { await api(`/api/rules/${b.dataset.del}`, { method: "DELETE" }); loadRules(); });
+  } catch (e) { $("#rulesList").innerHTML = `<li class="warn">${esc(e.message)}</li>`; }
+}
+async function addRule(text) {
+  await api("/api/rules", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+  loadRules();
+}
+$("#addRule").onclick = async () => { if ($("#ruleText").value.trim()) { await addRule($("#ruleText").value.trim()); $("#ruleText").value = ""; } };
+$("#suggest").onclick = async () => {
+  $("#suggestOut").innerHTML = '<p class="muted">Analizando tus correcciones…</p>';
+  try {
+    const r = await api("/api/rules/suggest", { method: "POST" });
+    $("#suggestOut").innerHTML = r.suggestions.length ? r.suggestions.map((s, i) =>
+      `<div class="card">${esc(s)}<br><button class="btn primary" data-s="${i}">Confirmar</button></div>`).join("") : '<p class="muted">Todavía no hay correcciones suficientes.</p>';
+    $("#suggestOut").querySelectorAll("[data-s]").forEach((b) => b.onclick = async () => { await addRule(r.suggestions[b.dataset.s]); b.closest(".card").remove(); });
+  } catch (e) { $("#suggestOut").innerHTML = `<p class="warn">${esc(e.message)}</p>`; }
+};
+
+if (token()) loadContacts();
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js");
+</script>
+</body>
+</html>

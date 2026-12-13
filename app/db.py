@@ -1,0 +1,160 @@
+"""Almacenamiento local en SQLite. Todo queda en tu máquina o servidor."""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timezone
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS pairs (
+    id INTEGER PRIMARY KEY,
+    contact TEXT NOT NULL,
+    incoming TEXT NOT NULL,
+    reply TEXT NOT NULL,
+    reply_parts INTEGER NOT NULL DEFAULT 1,
+    delay_seconds REAL,
+    ts TEXT,
+    source TEXT NOT NULL DEFAULT 'import'  -- import | approved
+);
+CREATE TABLE IF NOT EXISTS own_messages (
+    id INTEGER PRIMARY KEY,
+    contact TEXT NOT NULL,
+    text TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS rules (
+    id INTEGER PRIMARY KEY,
+    text TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS drafts (
+    id INTEGER PRIMARY KEY,
+    contact TEXT NOT NULL,
+    incoming TEXT NOT NULL,
+    result_json TEXT NOT NULL,
+    final_text TEXT,
+    outcome TEXT,  -- sent_as_is | edited | discarded
+    created_at TEXT NOT NULL
+);
+"""
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+class Store:
+    def __init__(self, path: str):
+        self.path = path
+        if path != ":memory:":
+            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        self._conn = sqlite3.connect(path, check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        self._conn.executescript(SCHEMA)
+
+    @contextmanager
+    def tx(self):
+        with self._conn:
+            yield self._conn
+
+    # --- importación -------------------------------------------------------
+    def add_import(self, contact: str, pairs, own_texts: list[str]) -> int:
+        with self.tx() as c:
+            c.executemany(
+                "INSERT INTO pairs(contact, incoming, reply, reply_parts, delay_seconds, ts) VALUES (?,?,?,?,?,?)",
+                [(p.contact, p.incoming, p.reply, p.reply_parts, p.delay_seconds, p.ts.isoformat()) for p in pairs],
+            )
+            c.executemany(
+                "INSERT INTO own_messages(contact, text) VALUES (?,?)", [(contact, t) for t in own_texts]
+            )
+        return len(pairs)
+
+    def pairs(self, contact: str | None = None) -> list[dict]:
+        q, args = "SELECT * FROM pairs", ()
+        if contact:
+            q, args = q + " WHERE lower(contact) = lower(?)", (contact,)
+        return [dict(r) for r in self._conn.execute(q, args)]
+
+    def own_texts(self, contact: str | None = None) -> list[str]:
+        q, args = "SELECT text FROM own_messages", ()
+        if contact:
+            q, args = q + " WHERE lower(contact) = lower(?)", (contact,)
+        return [r[0] for r in self._conn.execute(q, args)]
+
+    def delays(self, contact: str | None = None) -> list[float]:
+        return [p["delay_seconds"] for p in self.pairs(contact) if p["delay_seconds"] is not None]
+
+    def contacts(self) -> list[dict]:
+        rows = self._conn.execute(
+            "SELECT contact, COUNT(*) AS n FROM pairs GROUP BY contact ORDER BY n DESC"
+        )
+        return [dict(r) for r in rows]
+
+    # --- reglas de criterio -----------------------------------------------
+    def add_rule(self, text: str) -> int:
+        with self.tx() as c:
+            return c.execute("INSERT INTO rules(text, created_at) VALUES (?,?)", (text, _now())).lastrowid
+
+    def rules(self) -> list[dict]:
+        return [dict(r) for r in self._conn.execute("SELECT * FROM rules ORDER BY id")]
+
+    def delete_rule(self, rule_id: int) -> None:
+        with self.tx() as c:
+            c.execute("DELETE FROM rules WHERE id = ?", (rule_id,))
+
+    # --- borradores y correcciones -----------------------------------------
+    def add_draft(self, contact: str, incoming: str, result: dict) -> int:
+        with self.tx() as c:
+            return c.execute(
+                "INSERT INTO drafts(contact, incoming, result_json, created_at) VALUES (?,?,?,?)",
+                (contact, incoming, json.dumps(result, ensure_ascii=False), _now()),
+            ).lastrowid
+
+    def get_draft(self, draft_id: int) -> dict | None:
+        row = self._conn.execute("SELECT * FROM drafts WHERE id = ?", (draft_id,)).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        d["result"] = json.loads(d.pop("result_json"))
+        return d
+
+    def record_feedback(self, draft_id: int, final_text: str | None, outcome: str) -> None:
+        draft = self.get_draft(draft_id)
+        if not draft:
+            raise KeyError(draft_id)
+        with self.tx() as c:
+            c.execute(
+                "UPDATE drafts SET final_text = ?, outcome = ? WHERE id = ?", (final_text, outcome, draft_id)
+            )
+            if final_text and outcome in ("sent_as_is", "edited"):
+                # Lo que tú enviaste es un ejemplo real nuevo: alimenta el banco y la huella.
+                c.execute(
+                    "INSERT INTO pairs(contact, incoming, reply, ts, source) VALUES (?,?,?,?, 'approved')",
+                    (draft["contact"], draft["incoming"], final_text, _now()),
+                )
+                c.execute("INSERT INTO own_messages(contact, text) VALUES (?,?)", (draft["contact"], final_text))
+
+    def stats(self) -> dict:
+        rows = self._conn.execute(
+            "SELECT contact, outcome, COUNT(*) AS n FROM drafts WHERE outcome IS NOT NULL GROUP BY contact, outcome"
+        )
+        out: dict[str, dict] = {}
+        for r in rows:
+            out.setdefault(r["contact"], {"sent_as_is": 0, "edited": 0, "discarded": 0})[r["outcome"]] = r["n"]
+        for v in out.values():
+            total = sum(v.values())
+            v["approval_rate"] = round(v["sent_as_is"] / total, 3) if total else 0.0
+        return out
+
+    def recent_edits(self, limit: int = 30) -> list[dict]:
+        rows = self._conn.execute(
+            "SELECT contact, incoming, result_json, final_text FROM drafts WHERE outcome = 'edited' ORDER BY id DESC LIMIT ?",
+            (limit,),
+        )
+        out = []
+        for r in rows:
+            res = json.loads(r["result_json"])
+            out.append({"contact": r["contact"], "proposed": res.get("reply", ""), "sent": r["final_text"]})
+        return out
