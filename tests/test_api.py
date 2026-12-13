@@ -220,7 +220,7 @@ def test_blind_test_needs_claude_drafts():
     store = Store(":memory:")
     client = TestClient(create_app(Settings(app_token="secreto", owner_name="Jorge", db_path=":memory:", model="x", draft_mode="sin_api"), store))
     client.post("/api/import", headers=H, files={"file": ("chat.txt", ANDROID_CHAT.encode())}, data={"owner": "Jorge"})
-    assert client.get("/api/shadow", headers=H).json()["by_mode"]["sin_api"]["runs"] == 2
+    assert client.get("/api/shadow", headers=H).json()["by_mode"]["sin_api"]["runs"] == 1  # la respuesta sobre plata no se reutiliza
     assert client.get("/api/blind/round", headers=H).status_code == 409
 
 
