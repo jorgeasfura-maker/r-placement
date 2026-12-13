@@ -42,6 +42,8 @@ _SKIP = (
     "[reenviado]",  # reenviados: no los escribiste tú
     "[forwarded]",
 )
+_STICKER = ("sticker omitido", "sticker omitted")
+STICKER = "[sticker]"
 _ONLY_TAG = re.compile(r"^<[^>]*>$")  # "<Mensaje de album>", "<adjunto: ...>"
 
 # Cómo aparece tu nombre cuando exportas desde tu propio teléfono.
@@ -130,11 +132,33 @@ def parse_messages(raw: str) -> list[Message]:
             messages.append(Message(sender.strip(), text.strip(), ts))
         elif messages and line:
             messages[-1].text += "\n" + line  # continuación de un mensaje con varias líneas
-    return [
-        m
-        for m in messages
-        if m.text and not _ONLY_TAG.match(m.text) and not any(s in m.text.lower() for s in _SKIP)
+    out = []
+    for m in messages:
+        low = m.text.lower()
+        if any(s in low for s in _STICKER):
+            m.text = STICKER  # un sticker también es una forma de responder
+            out.append(m)
+        elif m.text and not _ONLY_TAG.match(m.text) and not any(s in low for s in _SKIP):
+            out.append(m)
+    return out
+
+
+def split_thread(text: str, owner: str) -> tuple[str, list[str]]:
+    """Si pegaste o compartiste varios mensajes del chat, separa el último que te escribieron
+    (el que hay que responder) del contexto anterior. Si es un solo mensaje, no hay contexto."""
+    msgs = parse_messages(text)
+    if len(msgs) < 2:
+        return text.strip(), []
+    owners = {owner.strip().lower(), *OWNER_ALIASES}
+    turns = group_turns(msgs)
+    last = max((i for i, t in enumerate(turns) if t.sender.lower() not in owners), default=None)
+    if last is None:
+        return text.strip(), []
+    context = [
+        f"{'Tú' if t.sender.lower() in owners else t.sender}: {m.text}"
+        for t in turns[:last] for m in t.messages
     ]
+    return turns[last].text, context[-12:]
 
 
 def detect_owner(raw: str) -> str | None:

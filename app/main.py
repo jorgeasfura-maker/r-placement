@@ -6,12 +6,12 @@ import hmac
 from pathlib import Path
 from typing import Literal
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import audios, interview, style, whatsapp_import
+from . import audios, humanize, interview, style, whatsapp_import
 from .config import Settings, get_settings
 from .db import Store
 from .drafter import ClaudeLLM, Drafter, NoCredentials
@@ -23,6 +23,22 @@ MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 class DraftIn(BaseModel):
     contact: str = Field(min_length=1, max_length=200)
     message: str = Field(min_length=1, max_length=8000)
+    context: list[str] | None = Field(default=None, max_length=30)  # mensajes anteriores del hilo
+    hour: int | None = Field(default=None, ge=0, le=23)  # hora local del teléfono
+    weekday: int | None = Field(default=None, ge=0, le=6)  # 0 = lunes
+
+
+class CheckIn(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+
+
+class ShadowIn(BaseModel):
+    contact: str | None = Field(default=None, max_length=200)
+    n: int = Field(default=10, ge=1, le=50)
+
+
+class GuessIn(BaseModel):
+    choice: int = Field(ge=0, le=1)
 
 class FeedbackIn(BaseModel):
     outcome: Literal["sent_as_is", "edited", "discarded"]
@@ -70,6 +86,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, llm
 
     @app.post("/api/import", dependencies=[Depends(auth)])
     async def import_chat(
+        background: BackgroundTasks,
         file: UploadFile = File(...),
         owner: str = Form(default=""),
         contact: str = Form(default=""),
@@ -88,17 +105,71 @@ def create_app(settings: Settings | None = None, store: Store | None = None, llm
         others = [p for p in people if p.lower() != owner.lower()]
         contact_name = contact or (others[0] if len(others) == 1 else "grupo")
         n = store.add_import(contact_name, pairs, own)
+        if n:
+            # Modo sombra: el agente responde mensajes recientes de este chat sin ver tu respuesta,
+            # y se compara contigo. Corre después de contestar, para no hacerte esperar.
+            background.add_task(_safe_shadow, contact_name)
         return {"contact": contact_name, "pairs": n, "own_messages": len(own)}
+
+    def _safe_shadow(contact: str) -> None:
+        try:
+            drafter_.shadow(contact, n=10)
+        except Exception:  # noqa: BLE001 - el modo sombra nunca debe romper una importación
+            pass
 
     @app.get("/api/profile", dependencies=[Depends(auth)])
     def profile(contact: str | None = None):
         fp = style.fingerprint(store.own_texts(contact), store.delays(contact))
-        return {"fingerprint": fp, "description": style.describe(fp), "contacts": store.contacts()}
+        rhythm = drafter_.rhythm(contact)
+        return {"fingerprint": fp, "description": style.describe(fp), "contacts": store.contacts(),
+                "rhythm": rhythm, "rhythm_description": humanize.describe(rhythm)}
+
+    @app.get("/api/detector", dependencies=[Depends(auth)])
+    def detector_info():
+        det = drafter_.detector(evaluate=True)
+        return {"ready": det.ready, "accuracy": det.accuracy,
+                "own_messages": det.docs[True], "other_messages": det.docs[False]}
+
+    @app.post("/api/detector/check", dependencies=[Depends(auth)])
+    def detector_check(body: CheckIn):
+        det = drafter_.detector()
+        if not det.ready:
+            raise HTTPException(409, "Importa al menos un chat para entrenar el detector")
+        return {"score": det.score(body.text)}
+
+    @app.get("/api/shadow", dependencies=[Depends(auth)])
+    def shadow_get():
+        return drafter_.shadow_summary()
+
+    @app.post("/api/shadow", dependencies=[Depends(auth)])
+    def shadow_run(body: ShadowIn):
+        contact = store.resolve_contact(body.contact) if body.contact else None
+        return drafter_.shadow(contact, n=body.n)
+
+    @app.get("/api/blind/round", dependencies=[Depends(auth)])
+    def blind_round():
+        r = drafter_.blind_round()
+        if r is None:
+            raise HTTPException(409, "Aún no hay borradores del agente hechos con Claude para comparar")
+        return r
+
+    @app.post("/api/blind/{round_id}/guess", dependencies=[Depends(auth)])
+    def blind_guess(round_id: int, body: GuessIn):
+        r = store.answer_blind_round(round_id, body.choice)
+        if r is None:
+            raise HTTPException(404, "No existe esa ronda")
+        return {"correct": r["guess"] == r["real_index"], "real_index": r["real_index"]}
+
+    @app.get("/api/blind/stats", dependencies=[Depends(auth)])
+    def blind_stats():
+        return {"weeks": store.blind_stats(), "available": len(store.blind_candidates())}
 
     @app.post("/api/draft", dependencies=[Depends(auth)])
     def draft(body: DraftIn):
         try:
-            return drafter_.draft(body.contact.strip(), body.message.strip())
+            context = [c.strip() for c in (body.context or []) if c.strip()]
+            return drafter_.draft(body.contact.strip(), body.message.strip(), context or None,
+                                  body.hour, body.weekday)
         except RuntimeError as e:
             raise HTTPException(422, str(e)) from e
 

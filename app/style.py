@@ -27,7 +27,7 @@ def _ratio(n: int, d: int) -> float:
 
 def fingerprint(texts: list[str], delays: list[float] | None = None) -> dict:
     """Calcula rasgos medibles a partir de tus mensajes."""
-    texts = [t for t in texts if t.strip()]
+    texts = [t for t in texts if t.strip() and t.strip() != "[sticker]"]
     n = len(texts)
     if n == 0:
         return {"messages": 0}

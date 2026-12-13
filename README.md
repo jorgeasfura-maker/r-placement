@@ -16,6 +16,14 @@ El diseño completo está en el documento de diseño del proyecto ("Diseño v1: 
 - **Aprende de tus correcciones**: lo que envías se suma a tus ejemplos, y puede proponerte reglas nuevas a partir de tus cambios para que las confirmes.
 - **Entrevista de criterio**: 48 preguntas en tres bloques (tu forma de ser y tus límites, situaciones concretas y tu voz con cada persona). Con tus respuestas genera un perfil de criterio y reglas que tú corriges y confirmas. Las situaciones respondidas también sirven de ejemplo al redactar.
 - **Audios predeterminados**: grabas notas de voz con tu propia voz ("estoy manejando, te llamo al llegar") y les pones palabras que las activan. Cuando llega un mensaje que calza, la app te sugiere el audio para descargarlo o compartirlo a WhatsApp. Nunca sugiere audios en temas de la lista roja. Grabar desde la app funciona en el computador (`localhost`) o con HTTPS; en el celular por wifi local puedes subir un audio ya grabado.
+- **Ritmo humano**: parte la respuesta en mensajes seguidos como tú los mandas, sin punto final ni mayúscula si tú no los usas, y te dice cuánto sueles tardar en responder a esa hora.
+- **Tus mañas**: aprende de tus chats tus variantes ("toy", "q", "wn", "xq"), si omites tildes y tus letras alargadas, y las aplica al borrador con la frecuencia con que tú las usas.
+- **Detector "¿eres tú?"**: un clasificador pequeño (Naive Bayes sobre trozos de letras) que corre en tu servidor, sin API. Distingue tus mensajes de los de otras personas y elige el borrador que más suena a ti.
+- **Contexto**: si compartes varios mensajes del chat juntos, responde el último y usa los anteriores como contexto.
+- **Respuestas que no son texto**: si a mensajes parecidos sueles contestar con un "jajaja", un emoji o un sticker, te lo sugiere (nunca en temas de la lista roja).
+- **Estilo según la hora**: usa cómo escribes en la mañana, tarde, noche o madrugada, y si es fin de semana, cuando hay suficientes ejemplos.
+- **Modo sombra**: al importar un chat, el agente responde tus 10 mensajes más recientes sin ver lo que tú contestaste y se compara contigo. Con Claude, esas diferencias alimentan las reglas que te propone.
+- **Prueba a ciegas**: un juego que muestra tu respuesta real y la del agente, y mide semana a semana si aún las distingues. Necesita borradores hechos con Claude.
 - **Mide la aprobación por contacto**: qué porcentaje de borradores envías sin cambios.
 
 ## Modo sin API

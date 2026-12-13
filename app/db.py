@@ -55,6 +55,28 @@ CREATE TABLE IF NOT EXISTS audios (
     content_type TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS shadow_runs (
+    id INTEGER PRIMARY KEY,
+    contact TEXT NOT NULL,
+    incoming TEXT NOT NULL,
+    real_reply TEXT NOT NULL,
+    agent_reply TEXT NOT NULL,
+    mode TEXT NOT NULL,            -- claude | sin_api
+    similarity REAL,               -- parecido de palabras entre lo del agente y lo tuyo (0 a 1)
+    agent_score REAL,              -- cuánto suena a ti lo del agente, según el detector
+    real_score REAL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS blind_rounds (
+    id INTEGER PRIMARY KEY,
+    contact TEXT NOT NULL,
+    incoming TEXT NOT NULL,
+    options_json TEXT NOT NULL,
+    real_index INTEGER NOT NULL,
+    guess INTEGER,
+    created_at TEXT NOT NULL,
+    answered_at TEXT
+);
 CREATE TABLE IF NOT EXISTS drafts (
     id INTEGER PRIMARY KEY,
     contact TEXT NOT NULL,
@@ -87,15 +109,26 @@ class Store:
 
     # --- importación -------------------------------------------------------
     def add_import(self, contact: str, pairs, own_texts: list[str]) -> int:
+        """Guarda un chat exportado. Si ya habías importado este chat, lo actualiza sin duplicar."""
         with self.tx() as c:
+            seen = {
+                (r[0], r[1], r[2]) for r in c.execute(
+                    "SELECT contact, ts, reply FROM pairs WHERE source = 'import'")
+            }
+            new = [p for p in pairs if (p.contact, p.ts.isoformat(), p.reply) not in seen]
             c.executemany(
                 "INSERT INTO pairs(contact, incoming, reply, reply_parts, delay_seconds, ts) VALUES (?,?,?,?,?,?)",
-                [(p.contact, p.incoming, p.reply, p.reply_parts, p.delay_seconds, p.ts.isoformat()) for p in pairs],
+                [(p.contact, p.incoming, p.reply, p.reply_parts, p.delay_seconds, p.ts.isoformat()) for p in new],
             )
+            # tus mensajes de este chat se reemplazan por los del archivo nuevo, más tus aprobados
+            approved = [r[0] for r in c.execute(
+                "SELECT reply FROM pairs WHERE source = 'approved' AND lower(contact) = lower(?)", (contact,))]
+            c.execute("DELETE FROM own_messages WHERE lower(contact) = lower(?)", (contact,))
             c.executemany(
-                "INSERT INTO own_messages(contact, text) VALUES (?,?)", [(contact, t) for t in own_texts]
+                "INSERT INTO own_messages(contact, text) VALUES (?,?)",
+                [(contact, t) for t in list(own_texts) + approved],
             )
-        return len(pairs)
+        return len(new)
 
     def pairs(self, contact: str | None = None) -> list[dict]:
         q, args = "SELECT * FROM pairs", ()
@@ -241,6 +274,91 @@ class Store:
                     (draft["contact"], draft["incoming"], final_text, _now()),
                 )
                 c.execute("INSERT INTO own_messages(contact, text) VALUES (?,?)", (draft["contact"], final_text))
+
+    # --- detector, modo sombra y prueba a ciegas --------------------------------
+    def incoming_texts(self) -> list[str]:
+        """Lo que te escriben otras personas, mensaje por mensaje."""
+        out = []
+        for (t,) in self._conn.execute("SELECT incoming FROM pairs WHERE source = 'import'"):
+            out.extend(x for x in t.split("\n") if x.strip())
+        return out
+
+    def rejected_proposals(self) -> list[str]:
+        """Borradores del agente (no tus respuestas antiguas) que corregiste o descartaste."""
+        out = []
+        for r in self._conn.execute(
+            "SELECT result_json FROM drafts WHERE outcome IN ('edited', 'discarded')"
+        ):
+            res = json.loads(r[0])
+            if res.get("mode") == "claude" and res.get("reply"):
+                out.append(res["reply"])
+        out += [r[0] for r in self._conn.execute("SELECT agent_reply FROM shadow_runs WHERE mode = 'claude'")]
+        return out
+
+    def data_version(self) -> tuple:
+        q = "SELECT (SELECT COUNT(*) FROM own_messages), (SELECT COUNT(*) FROM pairs), " \
+            "(SELECT COUNT(*) FROM drafts WHERE outcome IS NOT NULL), (SELECT COUNT(*) FROM shadow_runs)"
+        return tuple(self._conn.execute(q).fetchone())
+
+    def add_shadow(self, rows: list[dict]) -> None:
+        with self.tx() as c:
+            c.executemany(
+                "INSERT INTO shadow_runs(contact, incoming, real_reply, agent_reply, mode, similarity, "
+                "agent_score, real_score, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                [(r["contact"], r["incoming"], r["real_reply"], r["agent_reply"], r["mode"], r["similarity"],
+                  r["agent_score"], r["real_score"], _now()) for r in rows],
+            )
+
+    def shadow_runs(self, limit: int = 200) -> list[dict]:
+        return [dict(r) for r in self._conn.execute(
+            "SELECT * FROM shadow_runs ORDER BY id DESC LIMIT ?", (limit,))]
+
+    def blind_candidates(self) -> list[dict]:
+        """Pares (mensaje, tu respuesta real, respuesta del agente) para la prueba a ciegas.
+
+        Solo cuentan respuestas que redactó el agente con Claude: en modo sin API el agente
+        reutiliza respuestas tuyas, y adivinar entre dos textos tuyos no mide nada.
+        """
+        out = [
+            {"contact": r["contact"], "incoming": r["incoming"], "real": r["real_reply"], "agent": r["agent_reply"]}
+            for r in self._conn.execute("SELECT * FROM shadow_runs WHERE mode = 'claude'")
+        ]
+        for r in self._conn.execute("SELECT * FROM drafts WHERE outcome = 'edited' AND final_text IS NOT NULL"):
+            res = json.loads(r["result_json"])
+            if res.get("mode") == "claude" and res.get("reply") and res["reply"].strip() != r["final_text"].strip():
+                out.append({"contact": r["contact"], "incoming": r["incoming"], "real": r["final_text"],
+                            "agent": res["reply"]})
+        return out
+
+    def add_blind_round(self, contact: str, incoming: str, options: list[str], real_index: int) -> int:
+        with self.tx() as c:
+            return c.execute(
+                "INSERT INTO blind_rounds(contact, incoming, options_json, real_index, created_at) VALUES (?,?,?,?,?)",
+                (contact, incoming, json.dumps(options, ensure_ascii=False), real_index, _now()),
+            ).lastrowid
+
+    def answer_blind_round(self, round_id: int, guess: int) -> dict | None:
+        row = self._conn.execute("SELECT * FROM blind_rounds WHERE id = ?", (round_id,)).fetchone()
+        if not row:
+            return None
+        if row["guess"] is None:
+            with self.tx() as c:
+                c.execute("UPDATE blind_rounds SET guess = ?, answered_at = ? WHERE id = ?", (guess, _now(), round_id))
+            row = self._conn.execute("SELECT * FROM blind_rounds WHERE id = ?", (round_id,)).fetchone()
+        d = dict(row)
+        d["options"] = json.loads(d.pop("options_json"))
+        return d
+
+    def blind_stats(self) -> list[dict]:
+        rows = self._conn.execute(
+            "SELECT substr(answered_at, 1, 10) AS day, guess = real_index AS ok FROM blind_rounds "
+            "WHERE guess IS NOT NULL"
+        )
+        weeks: dict[str, list[int]] = {}
+        for r in rows:
+            y, w, _ = datetime.fromisoformat(r["day"]).isocalendar()
+            weeks.setdefault(f"{y}-S{w:02d}", []).append(r["ok"])
+        return [{"week": k, "rounds": len(v), "accuracy": round(sum(v) / len(v), 3)} for k, v in sorted(weeks.items())]
 
     def stats(self) -> dict:
         rows = self._conn.execute(

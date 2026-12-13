@@ -27,6 +27,10 @@
   .reply { white-space:pre-wrap; font-size:17px; background:#e7f6ee; border-radius:10px; padding:12px; }
   .alt { white-space:pre-wrap; border-top:1px solid var(--line); padding:8px 0; cursor:pointer; }
   .warn { color:var(--warn); font-weight:600; } .muted { color:var(--muted); font-size:14px; }
+  .bubble { white-space:pre-wrap; font-size:17px; background:#e7f6ee; border-radius:10px; padding:10px 12px; margin:6px 0; display:flex; justify-content:space-between; gap:8px; align-items:flex-start; }
+  .bubble button { border:0; background:none; color:var(--accent); font:inherit; font-size:14px; font-weight:600; cursor:pointer; white-space:nowrap; }
+  .choice { white-space:pre-wrap; font-size:17px; background:#fff; border:1px solid var(--line); border-radius:10px; padding:12px; margin:8px 0; cursor:pointer; width:100%; text-align:left; font-family:inherit; }
+  .choice.ok { border-color:var(--accent); background:#e7f6ee; } .choice.bad { border-color:var(--warn); background:#fbefe4; }
   .pill { display:inline-block; font-size:12px; padding:2px 8px; border-radius:99px; background:#eef1f0; margin-right:4px; }
   pre { white-space:pre-wrap; font:14px/1.5 ui-monospace, monospace; }
   li { margin:6px 0; }
@@ -40,6 +44,7 @@
   <button data-tab="audios">Audios</button>
   <button data-tab="importar">Importar chats</button>
   <button data-tab="estilo">Mi estilo</button>
+  <button data-tab="ciegas">Prueba a ciegas</button>
   <button data-tab="reglas">Mis reglas</button>
   <button data-tab="ajustes">Ajustes</button>
 </nav>
@@ -50,6 +55,11 @@
     <datalist id="contacts"></datalist>
     <label for="incoming">Mensaje recibido (compártelo desde WhatsApp o pégalo)</label>
     <textarea id="incoming"></textarea>
+    <p class="muted">Si compartes varios mensajes del chat juntos, el agente responde el último y usa los anteriores como contexto.</p>
+    <details><summary class="muted">Agregar mensajes anteriores a mano</summary>
+      <label for="ctx">Mensajes anteriores, uno por línea (opcional)</label>
+      <textarea id="ctx" placeholder="Flo: vamos al cine?&#10;Tú: cuál?"></textarea>
+    </details>
     <button class="btn primary" id="go">Redactar respuesta</button>
     <div id="out"></div>
   </section>
@@ -97,6 +107,12 @@
 
   <section id="estilo"><div id="profileOut" class="muted">Cargando…</div></section>
 
+  <section id="ciegas">
+    <p class="muted">Una respuesta es tuya de verdad y la otra la escribió el agente. Toca la que crees que es tuya. Si aciertas cerca de la mitad de las veces, ya no se nota la diferencia.</p>
+    <div id="blindOut"></div>
+    <div id="blindStats"></div>
+  </section>
+
   <section id="reglas">
     <p class="muted">Tus reglas de criterio. El agente las sigue al redactar.</p>
     <ul id="rulesList"></ul>
@@ -140,6 +156,7 @@ function show(tab) {
   if (tab === "reglas") loadRules();
   if (tab === "entrevista") loadInterview();
   if (tab === "audios") loadAudios();
+  if (tab === "ciegas") loadBlind();
 }
 document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => show(b.dataset.tab)));
 
@@ -163,14 +180,22 @@ $("#go").onclick = async () => {
   out.innerHTML = '<p class="muted">Redactando…</p>';
   try {
     const d = await api("/api/draft", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ contact: $("#contact").value, message: $("#incoming").value }) });
+      body: JSON.stringify({ contact: $("#contact").value, message: $("#incoming").value,
+        context: $("#ctx").value.split("\n").map((l) => l.trim()).filter(Boolean),
+        hour: new Date().getHours(), weekday: (new Date().getDay() + 6) % 7 }) });
     out.innerHTML = `<div class="card">
       ${d.notice ? `<p class="muted">${esc(d.notice)}</p>` : ""}
       ${d.warning ? `<p class="warn">${esc(d.warning)}</p>` : ""}
       <span class="pill">${esc(d.category)}</span><span class="pill">estilo ${esc(d.style_scope)}</span>
-      <p class="reply" id="best">${esc(d.reply)}</p>
+      ${d.score != null ? `<span class="pill">suena a ti: ${Math.round(d.score * 100)}%</span>` : ""}
+      ${d.context_used ? `<span class="pill">usó ${d.context_used} mensajes de contexto</span>` : ""}
+      ${d.quick_reply ? `<div class="card"><strong>A mensajes así sueles responder solo con:</strong>
+        <div class="bubble"><span>${d.quick_reply === "[sticker]" ? "un sticker" : esc(d.quick_reply)}</span>${d.quick_reply === "[sticker]" ? "" : `<button data-copy="${esc(d.quick_reply)}">Copiar</button>`}</div></div>` : ""}
+      <div id="parts"></div>
+      <p class="reply" id="best" style="display:none">${esc(d.reply)}</p>
+      ${d.send_hint ? `<p class="muted">${esc(d.send_hint)}</p>` : ""}
       ${d.doubts ? `<p class="warn">Duda: ${esc(d.doubts)}</p>` : ""}
-      <button class="btn primary" id="copy">Copiar</button>
+      <button class="btn primary" id="copy">Copiar todo</button>
       ${d.suggested_audio ? `<div class="card"><strong>Audio sugerido:</strong> ${esc(d.suggested_audio.title)}
         <div data-audio="${d.suggested_audio.id}"></div></div>` : ""}
       <details><summary class="muted">Otras versiones</summary>${d.alternatives.map((a) => `<div class="alt">${esc(a.text)}</div>${a.original ? `<p class="muted">Se lo respondiste a ${esc(a.contact)} cuando escribió: ${esc(a.original)}</p>` : ""}`).join("")}</details>
@@ -180,7 +205,13 @@ $("#go").onclick = async () => {
       <button class="btn ghost" data-o="discarded">Descartar</button>
     </div>`;
     if (d.suggested_audio) mountAudio(out.querySelector("[data-audio]"), d.suggested_audio);
-    out.querySelectorAll(".alt").forEach((el) => el.onclick = () => { $("#best").textContent = el.textContent; $("#final").value = el.textContent; });
+    const renderParts = (parts) => {
+      $("#parts").innerHTML = (parts.length ? parts : [""]).map((t) => `<div class="bubble"><span>${esc(t)}</span><button data-copy="${esc(t)}">Copiar</button></div>`).join("")
+        + (parts.length > 1 ? '<p class="muted">Mándalos como mensajes separados, uno tras otro, como sueles hacerlo.</p>' : "");
+      out.querySelectorAll("[data-copy]").forEach((b) => b.onclick = async () => { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = "Copiado"; });
+    };
+    renderParts(d.parts || [d.reply]);
+    out.querySelectorAll(".alt").forEach((el) => el.onclick = () => { $("#best").textContent = el.textContent; $("#final").value = el.textContent; renderParts(el.textContent.split("\n").filter(Boolean)); });
     $("#copy").onclick = async () => { await navigator.clipboard.writeText($("#best").textContent); $("#copy").textContent = "Copiado"; };
     out.querySelectorAll("[data-o]").forEach((b) => b.onclick = async () => {
       const final = $("#final").value.trim();
@@ -210,8 +241,13 @@ async function loadProfile() {
     const p = await api("/api/profile");
     const stats = await api("/api/stats");
     $("#profileOut").innerHTML = `<div class="card"><h3>Así escribes</h3><pre>${esc(p.description)}</pre></div>
+      ${p.rhythm_description ? `<div class="card"><h3>Tu ritmo y tus mañas</h3><pre>${esc(p.rhythm_description)}</pre>
+        ${Object.keys(p.rhythm.delay_minutes_by_time || {}).length ? `<p class="muted">Tardas en responder: ${Object.entries(p.rhythm.delay_minutes_by_time).map(([b, m]) => `${esc(b)} ${m} min`).join(", ")}</p>` : ""}</div>` : ""}
+      <div class="card" id="detCard"><h3>Detector "¿eres tú?"</h3><p class="muted">Entrenando…</p></div>
+      <div class="card" id="shadowCard"><h3>Modo sombra</h3><p class="muted">Cargando…</p></div>
       <div class="card"><h3>Aprobación por contacto</h3>${Object.entries(stats).map(([c, s]) =>
         `<p>${esc(c)}: ${Math.round(s.approval_rate * 100)}% enviado sin cambios (${s.sent_as_is + s.edited + s.discarded} borradores)</p>`).join("") || '<p class="muted">Aún no hay borradores revisados.</p>'}</div>`;
+    loadDetector(); loadShadow();
     const contacts = await api("/api/contacts");
     $("#profileOut").insertAdjacentHTML("beforeend", `<div class="card"><h3>Tus contactos</h3>
       <p class="muted">Cómo se llama cada uno, cómo le dices y qué relación tienen. El agente lo usa al redactar.</p>
@@ -228,6 +264,60 @@ async function loadProfile() {
       b.textContent = "Guardado";
     });
   } catch (e) { $("#profileOut").innerHTML = `<p class="warn">${esc(e.message)}</p>`; }
+}
+
+async function loadDetector() {
+  const el = $("#detCard");
+  try {
+    const d = await api("/api/detector");
+    if (!d.ready) { el.innerHTML = '<h3>Detector "¿eres tú?"</h3><p class="muted">Importa al menos un chat para entrenarlo.</p>'; return; }
+    el.innerHTML = `<h3>Detector "¿eres tú?"</h3>
+      <p>Distingue tus mensajes de los de otras personas en ${Math.round(d.accuracy * 100)}% de los casos que no vio al entrenar
+      (${d.own_messages} mensajes tuyos, ${d.other_messages} de otros). Elige el borrador que más suena a ti.</p>
+      <label for="detText">Escribe algo y mira si suena a ti</label><input id="detText">
+      <button class="btn ghost" id="detGo">Probar</button> <span id="detRes" class="muted"></span>`;
+    $("#detGo").onclick = async () => {
+      const r = await api("/api/detector/check", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: $("#detText").value }) });
+      $("#detRes").textContent = `Suena a ti: ${Math.round(r.score * 100)}%`;
+    };
+  } catch (e) { el.innerHTML = `<p class="warn">${esc(e.message)}</p>`; }
+}
+
+async function loadShadow(run = false) {
+  const el = $("#shadowCard");
+  try {
+    const s = run ? await api("/api/shadow", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ n: 10 }) })
+                  : await api("/api/shadow");
+    const modes = Object.entries(s.by_mode).map(([m, v]) => `<p>${m === "claude" ? "Con Claude" : "Sin API"}: ${v.runs} pruebas,
+      ${Math.round(v.avg_similarity * 100)}% de parecido con lo que respondiste${v.sounds_like_you != null ? `, ${Math.round(v.sounds_like_you * 100)}% suena a ti según el detector` : ""}.</p>`).join("");
+    el.innerHTML = `<h3>Modo sombra</h3>
+      <p class="muted">Cada vez que importas un chat, el agente responde tus mensajes más recientes sin ver lo que tú contestaste, y se compara contigo.${s.by_mode.claude ? " Con Claude, las diferencias alimentan las reglas que te propone en Mis reglas." : ""}</p>
+      ${modes || '<p class="muted">Aún no hay pruebas.</p>'}
+      ${s.recent.slice(0, 5).map((r) => `<div class="card"><p class="muted">${esc(r.contact)}: ${esc(r.incoming)}</p>
+        <p><strong>Tú:</strong> ${esc(r.real_reply)}</p><p><strong>Agente:</strong> ${esc(r.agent_reply)}</p></div>`).join("")}
+      <button class="btn ghost" id="shadowGo">Probar ahora con 10 mensajes</button>`;
+    $("#shadowGo").onclick = () => { $("#shadowGo").textContent = "Probando…"; loadShadow(true); };
+  } catch (e) { el.innerHTML = `<p class="warn">${esc(e.message)}</p>`; }
+}
+
+async function loadBlind() {
+  const out = $("#blindOut");
+  try {
+    const st = await api("/api/blind/stats");
+    $("#blindStats").innerHTML = st.weeks.length ? `<div class="card"><h3>Tu avance</h3>${st.weeks.map((w) =>
+      `<p>${esc(w.week)}: acertaste ${Math.round(w.accuracy * 100)}% en ${w.rounds} rondas</p>`).join("")}</div>` : "";
+    const r = await api("/api/blind/round");
+    out.innerHTML = `<div class="card"><p class="muted">${esc(r.contact)} escribió:</p><p>${esc(r.incoming)}</p>
+      ${r.options.map((o, i) => `<button class="choice" data-i="${i}">${esc(o)}</button>`).join("")}<p id="blindRes"></p></div>`;
+    out.querySelectorAll(".choice").forEach((b) => b.onclick = async () => {
+      const g = await api(`/api/blind/${r.id}/guess`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ choice: Number(b.dataset.i) }) });
+      out.querySelectorAll(".choice").forEach((c) => { c.disabled = true; c.classList.add(Number(c.dataset.i) === g.real_index ? "ok" : "bad"); });
+      $("#blindRes").innerHTML = `${g.correct ? "Acertaste: esa es tuya." : "Te engañó: esa la escribió el agente."} <button class="btn ghost" id="blindNext">Otra</button>`;
+      $("#blindNext").onclick = loadBlind;
+    });
+  } catch (e) {
+    out.innerHTML = `<p class="muted">${esc(e.message)}. El juego compara respuestas del agente redactadas con Claude contra las tuyas; en modo sin API el agente reutiliza tus propias respuestas, así que no hay nada que adivinar.</p>`;
+  }
 }
 
 async function loadRules() {

@@ -16,6 +16,7 @@ class FakeLLM:
 
     def draft(self, system, user):
         self.last_system, self.last_user = system, user
+        self.users = getattr(self, "users", []) + [user]
         if "plata" in user:
             return DraftOutput(category="normal", candidates=["ya", "lo veo", "ok"])
         return DraftOutput(
@@ -188,3 +189,60 @@ def test_audios_upload_suggest_and_delete(tmp_path):
     client.delete(f"/api/audios/{audio['id']}", headers=H)
     assert client.get("/api/audios", headers=H).json() == []
     assert list((tmp_path / "audios").iterdir()) == []
+
+
+def test_reimport_does_not_duplicate(setup):
+    client, _, store = setup
+    for _ in range(2):
+        client.post("/api/import", headers=H, files={"file": ("chat.txt", ANDROID_CHAT.encode())}, data={"owner": "Jorge"})
+    assert len([p for p in store.pairs() if p["source"] == "import"]) == 2
+    assert len(store.own_texts("Pedro")) == 3
+
+
+def test_import_runs_shadow_and_feeds_blind_test(setup):
+    client, llm, store = setup
+    client.post("/api/import", headers=H, files={"file": ("chat.txt", ANDROID_CHAT.encode())}, data={"owner": "Jorge"})
+    s = client.get("/api/shadow", headers=H).json()
+    assert s["by_mode"]["claude"]["runs"] == 2
+    # el agente no ve tu respuesta real al mensaje que está respondiendo
+    plata = [u for u in llm.users if "<mensaje_recibido>\ny me pasai la plata" in u]
+    assert plata and "dale te transfiero" not in plata[0]
+    r = client.get("/api/blind/round", headers=H)
+    assert r.status_code == 200, r.text
+    rd = r.json()
+    assert len(rd["options"]) == 2 and rd["options"][0] != rd["options"][1]
+    g = client.post(f"/api/blind/{rd['id']}/guess", headers=H, json={"choice": 0}).json()
+    assert g["correct"] == (g["real_index"] == 0)
+    assert client.get("/api/blind/stats", headers=H).json()["weeks"][0]["rounds"] == 1
+
+
+def test_blind_test_needs_claude_drafts():
+    store = Store(":memory:")
+    client = TestClient(create_app(Settings(app_token="secreto", owner_name="Jorge", db_path=":memory:", model="x", draft_mode="sin_api"), store))
+    client.post("/api/import", headers=H, files={"file": ("chat.txt", ANDROID_CHAT.encode())}, data={"owner": "Jorge"})
+    assert client.get("/api/shadow", headers=H).json()["by_mode"]["sin_api"]["runs"] == 2
+    assert client.get("/api/blind/round", headers=H).status_code == 409
+
+
+def test_draft_uses_thread_context_and_rhythm(setup):
+    client, llm, _ = setup
+    client.post("/api/import", headers=H, files={"file": ("chat.txt", ANDROID_CHAT.encode())}, data={"owner": "Jorge"})
+    thread = ("[13/12/26, 9:00:00 p. m.] Pedro: oye el sábado hay asado\n"
+              "[13/12/26, 9:01:00 p. m.] Jorge: buena\n"
+              "[13/12/26, 9:02:00 p. m.] Pedro: vamos a la pega mañana?\n")
+    d = client.post("/api/draft", headers=H, json={"contact": "Pedro", "message": thread, "hour": 21, "weekday": 5}).json()
+    assert d["context_used"] == 2
+    assert "<contexto>" in llm.last_user and "sábado hay asado" in llm.last_user
+    assert "<mensaje_recibido>\nvamos a la pega mañana?" in llm.last_user
+    assert d["parts"] and "quick_reply" in d and "send_hint" in d
+    d2 = client.post("/api/draft", headers=H, json={"contact": "Pedro", "message": "y?", "context": ["Pedro: vamos al cine"]}).json()
+    assert d2["context_used"] == 1
+
+
+def test_detector_endpoints(setup):
+    client, _, _ = setup
+    assert client.post("/api/detector/check", headers=H, json={"text": "hola"}).status_code == 409
+    info = client.get("/api/detector", headers=H).json()
+    assert info["ready"] is False
+    p = client.get("/api/profile", headers=H).json()
+    assert "rhythm" in p
