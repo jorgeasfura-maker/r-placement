@@ -246,3 +246,12 @@ def test_detector_endpoints(setup):
     assert info["ready"] is False
     p = client.get("/api/profile", headers=H).json()
     assert "rhythm" in p
+
+
+def test_offline_never_reuses_red_list_replies():
+    store = Store(":memory:")
+    client = TestClient(create_app(Settings(app_token="secreto", owner_name="Jorge", db_path=":memory:", model="x", draft_mode="sin_api"), store))
+    client.post("/api/import", headers=H, files={"file": ("chat.txt", ANDROID_CHAT.encode())}, data={"owner": "Jorge"})
+    d = client.post("/api/draft", headers=H, json={"contact": "Pedro", "message": "me pasai lo del asado"}).json()
+    texts = [d["reply"]] + [a["text"] for a in d["alternatives"]]
+    assert not any("transfiero" in t for t in texts)

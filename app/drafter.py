@@ -200,6 +200,9 @@ class Drafter:
             key = p["reply"].strip().lower()
             if key in seen:
                 continue
+            # nunca reutilizar una respuesta tuya que toca la lista roja (dinero, salud, discusiones…)
+            if redlist.detect(p["reply"]) or redlist.detect(p["incoming"]):
+                continue
             seen.add(key)
             options.append({"text": p["reply"], "similarity": round(score, 3),
                             "contact": p["contact"], "original": p["incoming"]})
