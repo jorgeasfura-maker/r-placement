@@ -26,6 +26,9 @@ RED_TOPICS: dict[str, list[str]] = {
         r"enoj\w*", r"molest\w*", r"pelea\w*", r"pele\w*", r"discut\w*", r"discusi[oó]n",
         r"no me (?:hables|escribas)", r"estoy (?:harto|harta|chato|chata)", r"me fallaste",
         r"decepcion\w*", r"reclam\w*", r"por qu[eé] no me (?:contestaste|respondiste)",
+        r"d[eé]ja?me tranquil[oa]", r"d[eé]jame en paz", r"no quiero hablar", r"no me hables",
+        r"ya no (?:te|me) importa", r"siempre (?:haces|es) lo mismo", r"me tienes (?:chato|chata|harto|harta)",
+        r"est[aá]s (?:enojad[oa]|picad[oa])", r"qu[eé] te pasa", r"necesito espacio",
     ],
     "personales": [
         r"te (?:quiero|amo|extra[nñ]o)", r"pareja", r"polol\w*", r"novi[oa]", r"separ\w*",

@@ -88,6 +88,7 @@
     <label for="token">Clave de acceso (APP_TOKEN)</label>
     <input id="token" type="password">
     <button class="btn primary" id="saveToken">Guardar</button>
+    <p id="tokenMsg" class="warn"></p>
     <p class="muted">La clave se guarda solo en este dispositivo.</p>
   </section>
 </main>
@@ -99,6 +100,12 @@ const token = () => localStorage.getItem("rp_token") || "";
 async function api(path, opts = {}) {
   const res = await fetch(path, { ...opts, headers: { ...(opts.headers || {}), Authorization: "Bearer " + token() } });
   const body = await res.json().catch(() => ({}));
+  if (res.status === 401) {
+    show("ajustes");
+    $("#token").focus();
+    $("#tokenMsg").textContent = "Falta la clave de la app o no es correcta.";
+    throw new Error("Falta la clave de la app o no es correcta. Pégala en Ajustes (está en el archivo .env, línea APP_TOKEN).");
+  }
   if (!res.ok) throw new Error(typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail || body));
   return body;
 }
@@ -118,7 +125,7 @@ const shared = [params.get("title"), params.get("text")].filter(Boolean).join("\
 if (shared) $("#incoming").value = shared;
 if (!token()) show("ajustes");
 
-$("#saveToken").onclick = () => { localStorage.setItem("rp_token", $("#token").value.trim()); show("responder"); loadContacts(); };
+$("#saveToken").onclick = () => { localStorage.setItem("rp_token", $("#token").value.trim()); $("#tokenMsg").textContent = ""; show("responder"); loadContacts(); };
 
 async function loadContacts() {
   try {

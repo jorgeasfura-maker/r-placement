@@ -25,6 +25,8 @@ def test_redlist_detects_topics():
     assert "salud" in redlist.detect("estoy con fiebre, voy al médico")
     assert "discusiones" in redlist.detect("estoy chato de que no me contestes, me fallaste")
     assert "personales" in redlist.detect("terminamos con mi polola")
+    assert redlist.detect("dejame tranquila") == ["discusiones"]
+    assert redlist.detect("déjame en paz, no quiero hablar") == ["discusiones"]
     assert redlist.detect("vamos a la pega mañana?") == []
 
 
