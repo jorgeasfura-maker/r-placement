@@ -31,6 +31,10 @@ class CriterioProfile(BaseModel):
     rules: list[str] = Field(description="Reglas concretas y verificables, una idea por regla")
 
 
+class NoCredentials(Exception):
+    """No hay credencial de Claude configurada: la app trabaja en modo sin API."""
+
+
 class LLM(Protocol):
     def draft(self, system: str, user: str) -> DraftOutput: ...
     def suggest_rules(self, system: str, user: str) -> SuggestedRules: ...
@@ -84,14 +88,21 @@ class ClaudeLLM:
         self.client = client or anthropic.Anthropic()
 
     def _parse(self, system: str, user: str, schema, effort: str):
-        response = self.client.messages.parse(
-            model=self.model,
-            max_tokens=16000,
-            system=system,
-            output_config={"effort": effort},
-            messages=[{"role": "user", "content": user}],
-            output_format=schema,
-        )
+        try:
+            response = self.client.messages.parse(
+                model=self.model,
+                max_tokens=16000,
+                system=system,
+                output_config={"effort": effort},
+                messages=[{"role": "user", "content": user}],
+                output_format=schema,
+            )
+        except anthropic.AuthenticationError as e:
+            raise NoCredentials("La credencial de Claude no es válida.") from e
+        except TypeError as e:
+            if "authentication" in str(e).lower():
+                raise NoCredentials("No hay credencial de Claude configurada.") from e
+            raise
         if response.stop_reason == "refusal":
             raise RuntimeError("Claude declinó redactar esta respuesta.")
         return response.parsed_output
@@ -134,8 +145,50 @@ class Drafter:
             lines.append(f"- Notas de {self.owner}: {info['notes']}")
         return "\n".join(lines)
 
+    def draft_offline(self, contact: str, incoming: str, reason: str) -> dict:
+        """Modo sin API: muestra lo que tú mismo respondiste a los mensajes más parecidos."""
+        pool = self.store.pairs() + interview.situation_examples(self.store.answers())
+        matches = [(score, p) for score, p in examples.scored(incoming, pool, contact) if score > 0.05]
+        seen, options = set(), []
+        for score, p in matches:
+            key = p["reply"].strip().lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            options.append({"text": p["reply"], "similarity": round(score, 3),
+                            "contact": p["contact"], "original": p["incoming"]})
+            if len(options) == 5:
+                break
+        red_topics = redlist.detect(incoming)
+        result = {
+            "contact": contact,
+            "mode": "sin_api",
+            "category": "lista_roja" if red_topics else "normal",
+            "red_topics": red_topics,
+            "reply": options[0]["text"] if options else "",
+            "alternatives": options[1:],
+            "matches": options,
+            "best_distance": None,
+            "doubts": None if options else "No encontré respuestas tuyas a mensajes parecidos. Importa más chats.",
+            "style_scope": "tus respuestas reales",
+            "warning": (
+                "Tema de lista roja: responde tú el fondo." if red_topics else None
+            ),
+            "notice": f"Modo sin API ({reason}): son respuestas que tú escribiste antes a mensajes parecidos.",
+        }
+        result["id"] = self.store.add_draft(contact, incoming, result)
+        return result
+
     def draft(self, contact: str, incoming: str) -> dict:
         contact = self.store.resolve_contact(contact)
+        if self.llm is None:
+            return self.draft_offline(contact, incoming, "sin credencial de Claude")
+        try:
+            return self._draft_with_llm(contact, incoming)
+        except NoCredentials as e:
+            return self.draft_offline(contact, incoming, str(e).rstrip(".").lower())
+
+    def _draft_with_llm(self, contact: str, incoming: str) -> dict:
         fp, scope = self._fingerprint(contact)
         rules = "\n".join(f"- {r['text']}" for r in self.store.rules()) or "(ninguna todavía)"
         system = SYSTEM.format(
@@ -165,6 +218,7 @@ class Drafter:
         )
         result = {
             "contact": contact,
+            "mode": "claude",
             "category": "lista_roja" if is_red else out.category,
             "red_topics": red_topics,
             "reply": ranked[0]["text"] if ranked else "",
@@ -186,6 +240,8 @@ class Drafter:
         edits = self.store.recent_edits()
         if not edits:
             return []
+        if self.llm is None:
+            raise NoCredentials("No hay credencial de Claude configurada.")
         system = (
             f"Analizas cómo {self.owner} corrige los borradores de su asistente. Propón como máximo 8 "
             "reglas cortas y concretas, en español, que expliquen los cambios repetidos "
@@ -203,6 +259,8 @@ class Drafter:
         text = interview.transcript(self.store.answers())
         if not text:
             return {"summary": "", "rules": []}
+        if self.llm is None:
+            raise NoCredentials("No hay credencial de Claude configurada.")
         system = (
             f"Recibes las respuestas de {self.owner} a una entrevista sobre su forma de ser, sus límites y "
             "cómo responde mensajes. Escribe su perfil de criterio en segunda persona ('Priorizas...', "

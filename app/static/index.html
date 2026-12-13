@@ -134,12 +134,13 @@ $("#go").onclick = async () => {
     const d = await api("/api/draft", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ contact: $("#contact").value, message: $("#incoming").value }) });
     out.innerHTML = `<div class="card">
+      ${d.notice ? `<p class="muted">${esc(d.notice)}</p>` : ""}
       ${d.warning ? `<p class="warn">${esc(d.warning)}</p>` : ""}
       <span class="pill">${esc(d.category)}</span><span class="pill">estilo ${esc(d.style_scope)}</span>
       <p class="reply" id="best">${esc(d.reply)}</p>
       ${d.doubts ? `<p class="warn">Duda: ${esc(d.doubts)}</p>` : ""}
       <button class="btn primary" id="copy">Copiar</button>
-      <details><summary class="muted">Otras versiones</summary>${d.alternatives.map((a) => `<div class="alt">${esc(a.text)}</div>`).join("")}</details>
+      <details><summary class="muted">Otras versiones</summary>${d.alternatives.map((a) => `<div class="alt">${esc(a.text)}</div>${a.original ? `<p class="muted">Se lo respondiste a ${esc(a.contact)} cuando escribió: ${esc(a.original)}</p>` : ""}`).join("")}</details>
       <label for="final">Lo que enviaste (edítalo si lo cambiaste)</label>
       <textarea id="final">${esc(d.reply)}</textarea>
       <button class="btn primary" data-o="sent">Lo envié</button>

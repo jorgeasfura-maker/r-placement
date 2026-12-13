@@ -26,6 +26,10 @@ def _cosine(a: Counter, b: Counter) -> float:
 
 def most_similar(query: str, pairs: list[dict], contact: str | None = None, k: int = 8) -> list[dict]:
     """Ordena los pares por parecido con el mensaje nuevo; da un pequeño extra al mismo contacto."""
+    return [p for _, p in scored(query, pairs, contact)[:k]]
+
+
+def scored(query: str, pairs: list[dict], contact: str | None = None) -> list[tuple[float, dict]]:
     q = _tokens(query)
     scored = []
     for p in pairs:
@@ -34,4 +38,4 @@ def most_similar(query: str, pairs: list[dict], contact: str | None = None, k: i
             score += 0.15
         scored.append((score, p))
     scored.sort(key=lambda x: x[0], reverse=True)
-    return [p for _, p in scored[:k]]
+    return scored

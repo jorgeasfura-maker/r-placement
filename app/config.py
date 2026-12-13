@@ -10,6 +10,7 @@ class Settings:
     owner_name: str
     db_path: str
     model: str
+    draft_mode: str = "auto"  # auto | sin_api
 
 
 def get_settings() -> Settings:
@@ -18,4 +19,5 @@ def get_settings() -> Settings:
         owner_name=os.environ.get("OWNER_NAME", ""),
         db_path=os.environ.get("DB_PATH", "data/r-placement.db"),
         model=os.environ.get("CLAUDE_MODEL", "claude-opus-5-5"),
+        draft_mode=os.environ.get("DRAFT_MODE", "auto"),
     )

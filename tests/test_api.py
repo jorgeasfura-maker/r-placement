@@ -133,3 +133,34 @@ def test_contact_nickname_resolves_and_reaches_prompt(setup):
     d = client.post("/api/draft", headers=H, json={"contact": "pechi", "message": "vamos a la pega?"}).json()
     assert d["contact"] == "Pedro"  # el apodo se resuelve al contacto de WhatsApp
     assert 'le dice "Pechi"' in llm.last_system and "José Pedro" in llm.last_system
+
+
+class NoCredsLLM(FakeLLM):
+    def draft(self, system, user):
+        from app.drafter import NoCredentials
+        raise NoCredentials("No hay credencial de Claude configurada.")
+
+    synthesize = draft
+
+
+def test_offline_mode_returns_your_real_replies():
+    store = Store(":memory:")
+    app = create_app(Settings(app_token="secreto", owner_name="Jorge", db_path=":memory:", model="x"), store, NoCredsLLM())
+    client = TestClient(app)
+    client.post("/api/import", headers=H, files={"file": ("chat.txt", ANDROID_CHAT.encode())}, data={"owner": "Jorge"})
+    d = client.post("/api/draft", headers=H, json={"contact": "Pedro", "message": "vamos mañana a la pega?"}).json()
+    assert d["mode"] == "sin_api"
+    assert d["reply"] == "wena pedro\nsii vamos jaja 👍"
+    assert d["matches"][0]["original"].startswith("hola jorge")
+    assert "Modo sin API" in d["notice"]
+    client.post("/api/interview/answer", headers=H, json={"question_id": "v01", "answer": "tranquilo"})
+    r = client.post("/api/interview/synthesize", headers=H)
+    assert r.status_code == 422 and "API" in r.json()["detail"]
+
+
+def test_sin_api_setting_skips_claude():
+    store = Store(":memory:")
+    app = create_app(Settings(app_token="secreto", owner_name="Jorge", db_path=":memory:", model="x", draft_mode="sin_api"), store)
+    client = TestClient(app)
+    d = client.post("/api/draft", headers=H, json={"contact": "Ana", "message": "hola"}).json()
+    assert d["mode"] == "sin_api" and d["reply"] == ""

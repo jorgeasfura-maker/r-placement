@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from . import interview, style, whatsapp_import
 from .config import Settings, get_settings
 from .db import Store
-from .drafter import ClaudeLLM, Drafter
+from .drafter import ClaudeLLM, Drafter, NoCredentials
 
 STATIC = Path(__file__).parent / "static"
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
@@ -53,7 +53,9 @@ def create_app(settings: Settings | None = None, store: Store | None = None, llm
     if not settings.app_token:
         raise RuntimeError("Define APP_TOKEN antes de iniciar la app.")
     store = store or Store(settings.db_path)
-    drafter_ = Drafter(store, llm or ClaudeLLM(settings.model), settings.owner_name or "el usuario")
+    if llm is None and settings.draft_mode != "sin_api":
+        llm = ClaudeLLM(settings.model)
+    drafter_ = Drafter(store, llm, settings.owner_name or "el usuario")
 
     app = FastAPI(title="R-PLACEMENT", version="0.1.0")
 
@@ -139,7 +141,10 @@ def create_app(settings: Settings | None = None, store: Store | None = None, llm
 
     @app.post("/api/rules/suggest", dependencies=[Depends(auth)])
     def suggest_rules():
-        return {"suggestions": drafter_.suggest_rules()}
+        try:
+            return {"suggestions": drafter_.suggest_rules()}
+        except NoCredentials as e:
+            raise HTTPException(422, f"Esto necesita la API de Claude. {e}") from e
 
     # --- Entrevista de criterio -------------------------------------------
     def _progress() -> dict:
@@ -177,6 +182,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None, llm
     def interview_synthesize():
         try:
             return drafter_.synthesize_interview()
+        except NoCredentials as e:
+            raise HTTPException(422, f"Esto necesita la API de Claude. {e} Tus respuestas quedan guardadas.") from e
         except RuntimeError as e:
             raise HTTPException(422, str(e)) from e
 

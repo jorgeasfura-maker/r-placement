@@ -17,6 +17,10 @@ El diseño completo está en el documento de diseño del proyecto ("Diseño v1: 
 - **Entrevista de criterio**: 48 preguntas en tres bloques (tu forma de ser y tus límites, situaciones concretas y tu voz con cada persona). Con tus respuestas genera un perfil de criterio y reglas que tú corriges y confirmas. Las situaciones respondidas también sirven de ejemplo al redactar.
 - **Mide la aprobación por contacto**: qué porcentaje de borradores envías sin cambios.
 
+## Modo sin API
+
+Sin credencial de Claude, la app funciona igual en **modo sin API**: al pegar un mensaje te muestra lo que tú mismo respondiste antes a los mensajes más parecidos, para que copies o adaptes. La entrevista, la importación de chats, tu huella de estilo y los contactos también funcionan sin API. Solo redactar respuestas nuevas y generar el perfil de criterio la necesitan. Para forzar este modo aunque tengas credencial, pon `DRAFT_MODE=sin_api` en `.env`.
+
 ## Cómo usarla
 
 Requisitos: Python 3.11 o superior y una credencial de la API de Claude.
