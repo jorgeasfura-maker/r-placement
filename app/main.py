@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import interview, style, whatsapp_import
+from . import audios, interview, style, whatsapp_import
 from .config import Settings, get_settings
 from .db import Store
 from .drafter import ClaudeLLM, Drafter, NoCredentials
@@ -121,6 +121,54 @@ def create_app(settings: Settings | None = None, store: Store | None = None, llm
         clean = lambda v: (v or "").strip() or None
         store.set_contact_info(contact, clean(body.real_name), clean(body.nickname), clean(body.relation), clean(body.notes))
         return store.contact_info(contact)
+
+    # --- Audios predeterminados --------------------------------------------
+    audio_path = audios.audio_dir(settings.db_path)
+
+    @app.get("/api/audios", dependencies=[Depends(auth)])
+    def list_audios():
+        return store.audios()
+
+    @app.post("/api/audios", dependencies=[Depends(auth)])
+    async def upload_audio(
+        file: UploadFile = File(...),
+        title: str = Form(...),
+        keywords: str = Form(default=""),
+        contact: str = Form(default=""),
+    ):
+        if not audios.extension_for(file.content_type or ""):
+            raise HTTPException(415, "Formato de audio no soportado")
+        data = await file.read(audios.MAX_AUDIO_BYTES + 1)
+        if len(data) > audios.MAX_AUDIO_BYTES:
+            raise HTTPException(413, "El audio pesa más de 10 MB")
+        if not data:
+            raise HTTPException(400, "El audio está vacío")
+        title = title.strip()[:120]
+        if not title:
+            raise HTTPException(400, "Ponle un título al audio")
+        name = audios.new_filename(file.content_type)
+        with open(f"{audio_path}/{name}", "wb") as fh:
+            fh.write(data)
+        content_type = (file.content_type or "").split(";")[0].strip().lower()
+        audio_id = store.add_audio(title, keywords.strip()[:500], contact.strip() or None, name, content_type)
+        return store.get_audio(audio_id)
+
+    @app.get("/api/audios/{audio_id}/file", dependencies=[Depends(auth)])
+    def audio_file(audio_id: int):
+        audio = store.get_audio(audio_id)
+        if not audio:
+            raise HTTPException(404, "Audio no encontrado")
+        return FileResponse(f"{audio_path}/{audio['filename']}", media_type=audio["content_type"])
+
+    @app.delete("/api/audios/{audio_id}", dependencies=[Depends(auth)])
+    def delete_audio(audio_id: int):
+        audio = store.delete_audio(audio_id)
+        if audio:
+            try:
+                Path(audio_path, audio["filename"]).unlink()
+            except FileNotFoundError:
+                pass
+        return {"ok": True}
 
     @app.get("/api/stats", dependencies=[Depends(auth)])
     def stats():

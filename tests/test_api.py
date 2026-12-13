@@ -164,3 +164,27 @@ def test_sin_api_setting_skips_claude():
     client = TestClient(app)
     d = client.post("/api/draft", headers=H, json={"contact": "Ana", "message": "hola"}).json()
     assert d["mode"] == "sin_api" and d["reply"] == ""
+
+
+def test_audios_upload_suggest_and_delete(tmp_path):
+    db = str(tmp_path / "rp.db")
+    store = Store(db)
+    client = TestClient(create_app(Settings(app_token="secreto", owner_name="Jorge", db_path=db, model="x", draft_mode="sin_api"), store))
+    r = client.post("/api/audios", headers=H, files={"file": ("a.webm", b"OggS-fake-audio", "audio/webm")},
+                    data={"title": "Estoy manejando", "keywords": "dónde estás, llegaste"})
+    assert r.status_code == 200, r.text
+    audio = r.json()
+    assert client.get(f"/api/audios/{audio['id']}/file", headers=H).content == b"OggS-fake-audio"
+    assert client.post("/api/audios", headers=H, files={"file": ("x.exe", b"MZ", "application/octet-stream")},
+                       data={"title": "x"}).status_code == 415
+
+    d = client.post("/api/draft", headers=H, json={"contact": "Flo", "message": "amor dónde estás?"}).json()
+    assert d["suggested_audio"]["title"] == "Estoy manejando"
+    d = client.post("/api/draft", headers=H, json={"contact": "Flo", "message": "me pasai plata? dónde estás"}).json()
+    assert d["suggested_audio"] is None  # lista roja: nunca sugiere audio
+    d = client.post("/api/draft", headers=H, json={"contact": "Flo", "message": "qué vamos a comer"}).json()
+    assert d["suggested_audio"] is None
+
+    client.delete(f"/api/audios/{audio['id']}", headers=H)
+    assert client.get("/api/audios", headers=H).json() == []
+    assert list((tmp_path / "audios").iterdir()) == []

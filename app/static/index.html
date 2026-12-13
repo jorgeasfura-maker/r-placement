@@ -37,6 +37,7 @@
 <nav>
   <button data-tab="responder" class="on">Responder</button>
   <button data-tab="entrevista">Entrevista</button>
+  <button data-tab="audios">Audios</button>
   <button data-tab="importar">Importar chats</button>
   <button data-tab="estilo">Mi estilo</button>
   <button data-tab="reglas">Mis reglas</button>
@@ -58,6 +59,28 @@
     <p id="ivProgress" class="muted"></p>
     <div id="ivBox"></div>
     <div id="ivEnd"></div>
+  </section>
+
+  <section id="audios">
+    <p class="muted">Graba notas de voz para respuestas que repites ("estoy manejando", "te llamo en un rato"). Cuando llegue un mensaje que calce, la app te sugiere el audio para que lo mandes.</p>
+    <div class="card">
+      <label for="auTitle">Título</label>
+      <input id="auTitle" placeholder="Ej: Estoy manejando, te llamo al llegar">
+      <label for="auKeys">Palabras que lo activan (separadas por coma)</label>
+      <input id="auKeys" placeholder="Ej: dónde estás, llegaste, a qué hora llegas">
+      <label for="auContact">Solo para este contacto (opcional)</label>
+      <input id="auContact" list="contacts" placeholder="Déjalo vacío para usarlo con todos">
+      <div id="recBox">
+        <button class="btn primary" id="recBtn">Grabar</button>
+        <span id="recState" class="muted"></span>
+        <audio id="recPreview" controls style="display:none;width:100%;margin-top:8px"></audio>
+      </div>
+      <label for="auFile">O sube un audio que ya tengas</label>
+      <input id="auFile" type="file" accept="audio/*">
+      <button class="btn primary" id="auSave">Guardar audio</button>
+      <p id="auMsg" class="muted"></p>
+    </div>
+    <div id="auList"></div>
   </section>
 
   <section id="importar">
@@ -116,6 +139,7 @@ function show(tab) {
   if (tab === "estilo") loadProfile();
   if (tab === "reglas") loadRules();
   if (tab === "entrevista") loadInterview();
+  if (tab === "audios") loadAudios();
 }
 document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => show(b.dataset.tab)));
 
@@ -147,12 +171,15 @@ $("#go").onclick = async () => {
       <p class="reply" id="best">${esc(d.reply)}</p>
       ${d.doubts ? `<p class="warn">Duda: ${esc(d.doubts)}</p>` : ""}
       <button class="btn primary" id="copy">Copiar</button>
+      ${d.suggested_audio ? `<div class="card"><strong>Audio sugerido:</strong> ${esc(d.suggested_audio.title)}
+        <div data-audio="${d.suggested_audio.id}"></div></div>` : ""}
       <details><summary class="muted">Otras versiones</summary>${d.alternatives.map((a) => `<div class="alt">${esc(a.text)}</div>${a.original ? `<p class="muted">Se lo respondiste a ${esc(a.contact)} cuando escribió: ${esc(a.original)}</p>` : ""}`).join("")}</details>
       <label for="final">Lo que enviaste (edítalo si lo cambiaste)</label>
       <textarea id="final">${esc(d.reply)}</textarea>
       <button class="btn primary" data-o="sent">Lo envié</button>
       <button class="btn ghost" data-o="discarded">Descartar</button>
     </div>`;
+    if (d.suggested_audio) mountAudio(out.querySelector("[data-audio]"), d.suggested_audio);
     out.querySelectorAll(".alt").forEach((el) => el.onclick = () => { $("#best").textContent = el.textContent; $("#final").value = el.textContent; });
     $("#copy").onclick = async () => { await navigator.clipboard.writeText($("#best").textContent); $("#copy").textContent = "Copiado"; };
     out.querySelectorAll("[data-o]").forEach((b) => b.onclick = async () => {
@@ -292,6 +319,86 @@ async function synthesize() {
     };
     box.querySelectorAll("[data-r]").forEach((b) => b.onclick = async () => { await addRule(r.rules[b.dataset.r]); b.closest(".card").remove(); });
   } catch (e) { box.innerHTML = `<p class="warn">${esc(e.message)}</p>`; }
+}
+
+// --- Audios -----------------------------------------------------------------
+async function audioBlob(id) {
+  const res = await fetch(`/api/audios/${id}/file`, { headers: { Authorization: "Bearer " + token() } });
+  if (!res.ok) throw new Error("No pude cargar el audio");
+  return res.blob();
+}
+async function mountAudio(el, a) {
+  try {
+    const blob = await audioBlob(a.id);
+    const url = URL.createObjectURL(blob);
+    const ext = (blob.type.split("/")[1] || "webm").replace("mpeg", "mp3").replace("x-m4a", "m4a");
+    const name = `${a.title.replace(/[^\w\s-]/g, "").trim() || "audio"}.${ext}`;
+    el.innerHTML = `<audio controls src="${url}" style="width:100%;margin-top:8px"></audio>
+      <a class="btn ghost" href="${url}" download="${esc(name)}">Descargar</a>
+      <button class="btn ghost" data-share>Compartir</button>`;
+    const file = new File([blob], name, { type: blob.type });
+    const shareBtn = el.querySelector("[data-share]");
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      shareBtn.onclick = () => navigator.share({ files: [file] }).catch(() => {});
+    } else {
+      shareBtn.remove();
+    }
+  } catch (e) { el.innerHTML = `<p class="warn">${esc(e.message)}</p>`; }
+}
+
+let recorder = null, recChunks = [], recBlob = null;
+$("#recBtn").onclick = async () => {
+  if (recorder && recorder.state === "recording") { recorder.stop(); return; }
+  if (!navigator.mediaDevices || !window.MediaRecorder) {
+    $("#recState").textContent = "Este navegador no deja grabar aquí. Graba en el computador (localhost) o sube un audio.";
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    recorder = new MediaRecorder(stream); recChunks = [];
+    recorder.ondataavailable = (e) => recChunks.push(e.data);
+    recorder.onstop = () => {
+      stream.getTracks().forEach((t) => t.stop());
+      recBlob = new Blob(recChunks, { type: recorder.mimeType || "audio/webm" });
+      $("#recPreview").src = URL.createObjectURL(recBlob); $("#recPreview").style.display = "block";
+      $("#recBtn").textContent = "Grabar de nuevo"; $("#recState").textContent = "Escúchalo y guárdalo si te gusta.";
+    };
+    recorder.start();
+    $("#recBtn").textContent = "Detener"; $("#recState").textContent = "Grabando…";
+  } catch { $("#recState").textContent = "No tengo permiso para usar el micrófono."; }
+};
+
+$("#auSave").onclick = async () => {
+  const file = $("#auFile").files[0];
+  const blob = file || recBlob;
+  if (!$("#auTitle").value.trim()) { $("#auMsg").textContent = "Ponle un título."; return; }
+  if (!blob) { $("#auMsg").textContent = "Graba o elige un audio primero."; return; }
+  const fd = new FormData();
+  const type = (blob.type || "audio/webm").split(";")[0];
+  fd.append("file", new File([blob], file ? file.name : "grabacion.webm", { type }));
+  fd.append("title", $("#auTitle").value); fd.append("keywords", $("#auKeys").value); fd.append("contact", $("#auContact").value);
+  try {
+    await api("/api/audios", { method: "POST", body: fd });
+    $("#auMsg").textContent = "Audio guardado.";
+    ["#auTitle", "#auKeys", "#auContact", "#auFile"].forEach((s) => $(s).value = "");
+    recBlob = null; $("#recPreview").style.display = "none"; $("#recBtn").textContent = "Grabar"; $("#recState").textContent = "";
+    loadAudios();
+  } catch (e) { $("#auMsg").textContent = e.message; }
+};
+
+async function loadAudios() {
+  try {
+    const list = await api("/api/audios");
+    $("#auList").innerHTML = list.map((a) => `<div class="card"><strong>${esc(a.title)}</strong>
+      <p class="muted">Se activa con: ${esc(a.keywords) || "el título"}${a.contact ? ` · solo con ${esc(a.contact)}` : ""}</p>
+      <div data-audio="${a.id}"></div>
+      <button class="btn ghost" data-del-audio="${a.id}">Borrar</button></div>`).join("") || '<p class="muted">Aún no tienes audios.</p>';
+    list.forEach((a) => mountAudio($("#auList").querySelector(`[data-audio="${a.id}"]`), a));
+    $("#auList").querySelectorAll("[data-del-audio]").forEach((b) => b.onclick = async () => {
+      if (b.dataset.armed !== "1") { b.dataset.armed = "1"; b.textContent = "Toca otra vez para borrar"; return; }
+      await api(`/api/audios/${b.dataset.delAudio}`, { method: "DELETE" }); loadAudios();
+    });
+  } catch (e) { $("#auList").innerHTML = `<p class="warn">${esc(e.message)}</p>`; }
 }
 
 if (token()) loadContacts();

@@ -7,7 +7,7 @@ from typing import Literal, Protocol
 import anthropic
 from pydantic import BaseModel, Field
 
-from . import examples, interview, redlist, style
+from . import audios, examples, interview, redlist, style
 from .db import Store
 
 MIN_CONTACT_MESSAGES = 20  # desde aquí se usa la huella propia de ese contacto
@@ -182,11 +182,21 @@ class Drafter:
     def draft(self, contact: str, incoming: str) -> dict:
         contact = self.store.resolve_contact(contact)
         if self.llm is None:
-            return self.draft_offline(contact, incoming, "sin credencial de Claude")
-        try:
-            return self._draft_with_llm(contact, incoming)
-        except NoCredentials as e:
-            return self.draft_offline(contact, incoming, str(e).rstrip(".")[0].lower() + str(e).rstrip(".")[1:])
+            result = self.draft_offline(contact, incoming, "sin credencial de Claude")
+        else:
+            try:
+                result = self._draft_with_llm(contact, incoming)
+            except NoCredentials as e:
+                reason = str(e).rstrip(".")
+                result = self.draft_offline(contact, incoming, reason[0].lower() + reason[1:])
+        # Un audio tuyo grabado antes, si calza con el mensaje (nunca en temas de la lista roja).
+        audio = None
+        if result["category"] != "lista_roja":
+            audio = audios.best_match(incoming, self.store.audios(contact))
+        result["suggested_audio"] = (
+            {"id": audio["id"], "title": audio["title"], "content_type": audio["content_type"]} if audio else None
+        )
+        return result
 
     def _draft_with_llm(self, contact: str, incoming: str) -> dict:
         fp, scope = self._fingerprint(contact)

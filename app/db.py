@@ -46,6 +46,15 @@ CREATE TABLE IF NOT EXISTS contact_info (
     relation TEXT,                 -- pareja, amigo, familia, trabajo, cliente...
     notes TEXT
 );
+CREATE TABLE IF NOT EXISTS audios (
+    id INTEGER PRIMARY KEY,
+    title TEXT NOT NULL,
+    keywords TEXT NOT NULL DEFAULT '',
+    contact TEXT,                  -- opcional: solo para este contacto
+    filename TEXT NOT NULL,
+    content_type TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS drafts (
     id INTEGER PRIMARY KEY,
     contact TEXT NOT NULL,
@@ -135,6 +144,31 @@ class Store:
             (name, name, name),
         ).fetchone()
         return row[0] if row else name
+
+    # --- audios predeterminados -------------------------------------------
+    def add_audio(self, title: str, keywords: str, contact: str | None, filename: str, content_type: str) -> int:
+        with self.tx() as c:
+            return c.execute(
+                "INSERT INTO audios(title, keywords, contact, filename, content_type, created_at) VALUES (?,?,?,?,?,?)",
+                (title, keywords, contact, filename, content_type, _now()),
+            ).lastrowid
+
+    def audios(self, contact: str | None = None) -> list[dict]:
+        rows = [dict(r) for r in self._conn.execute("SELECT * FROM audios ORDER BY id")]
+        if contact is None:
+            return rows
+        return [a for a in rows if not a["contact"] or a["contact"].lower() == contact.lower()]
+
+    def get_audio(self, audio_id: int) -> dict | None:
+        row = self._conn.execute("SELECT * FROM audios WHERE id = ?", (audio_id,)).fetchone()
+        return dict(row) if row else None
+
+    def delete_audio(self, audio_id: int) -> dict | None:
+        audio = self.get_audio(audio_id)
+        if audio:
+            with self.tx() as c:
+                c.execute("DELETE FROM audios WHERE id = ?", (audio_id,))
+        return audio
 
     # --- reglas de criterio -----------------------------------------------
     def add_rule(self, text: str) -> int:

@@ -15,6 +15,7 @@ El diseño completo está en el documento de diseño del proyecto ("Diseño v1: 
 - **Lista roja** (dinero, salud, discusiones y temas personales): en esos casos solo propone un acuse neutro y te avisa.
 - **Aprende de tus correcciones**: lo que envías se suma a tus ejemplos, y puede proponerte reglas nuevas a partir de tus cambios para que las confirmes.
 - **Entrevista de criterio**: 48 preguntas en tres bloques (tu forma de ser y tus límites, situaciones concretas y tu voz con cada persona). Con tus respuestas genera un perfil de criterio y reglas que tú corriges y confirmas. Las situaciones respondidas también sirven de ejemplo al redactar.
+- **Audios predeterminados**: grabas notas de voz con tu propia voz ("estoy manejando, te llamo al llegar") y les pones palabras que las activan. Cuando llega un mensaje que calza, la app te sugiere el audio para descargarlo o compartirlo a WhatsApp. Nunca sugiere audios en temas de la lista roja. Grabar desde la app funciona en el computador (`localhost`) o con HTTPS; en el celular por wifi local puedes subir un audio ya grabado.
 - **Mide la aprobación por contacto**: qué porcentaje de borradores envías sin cambios.
 
 ## Modo sin API
@@ -60,6 +61,7 @@ python -m pytest
 | `app/redlist.py` | Detección de temas de la lista roja |
 | `app/examples.py` | Busca tus respuestas reales a mensajes parecidos |
 | `app/interview.py` | Preguntas de la entrevista de criterio |
+| `app/audios.py` | Audios predeterminados y cuál sugerir |
 | `app/drafter.py` | Redacción con Claude y elección de la mejor versión |
 | `app/db.py` | Almacenamiento en SQLite |
 | `app/main.py` | API y app web |
