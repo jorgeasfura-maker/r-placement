@@ -186,7 +186,7 @@ class Drafter:
         try:
             return self._draft_with_llm(contact, incoming)
         except NoCredentials as e:
-            return self.draft_offline(contact, incoming, str(e).rstrip(".").lower())
+            return self.draft_offline(contact, incoming, str(e).rstrip(".")[0].lower() + str(e).rstrip(".")[1:])
 
     def _draft_with_llm(self, contact: str, incoming: str) -> dict:
         fp, scope = self._fingerprint(contact)
