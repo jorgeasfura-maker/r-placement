@@ -3,7 +3,7 @@ from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.db import Store
-from app.drafter import DraftOutput, SuggestedRules
+from app.drafter import CriterioProfile, DraftOutput, SuggestedRules
 from app.main import create_app
 from conftest import ANDROID_CHAT
 
@@ -26,6 +26,10 @@ class FakeLLM:
 
     def suggest_rules(self, system, user):
         return SuggestedRules(rules=["Con Pedro no usa mayúscula inicial"])
+
+    def synthesize(self, system, user):
+        self.last_synth = user
+        return CriterioProfile(summary="Priorizas a tu familia.", rules=["No respondes trabajo el domingo"])
 
 
 @pytest.fixture
@@ -89,3 +93,31 @@ def test_share_target_serves_app(setup):
     client, _, _ = setup
     r = client.get("/share?text=hola")
     assert r.status_code == 200 and "R-PLACEMENT" in r.text
+
+
+def test_interview_flow_feeds_drafts(setup):
+    client, llm, _ = setup
+    first = client.get("/api/interview/next", headers=H).json()
+    assert first["question"]["id"] == "v01" and first["progress"]["total"] >= 40
+
+    client.post("/api/interview/answer", headers=H, json={"question_id": "v01", "answer": "tranquilo, leal, tallero"})
+    client.post("/api/interview/answer", headers=H, json={"question_id": "v02", "answer": None})  # saltada
+    nxt = client.get("/api/interview/next", headers=H).json()
+    assert nxt["question"]["id"] == "v03"
+    assert nxt["progress"]["answered"] == 1 and nxt["progress"]["skipped"] == 1
+
+    r = client.post("/api/interview/answer", headers=H, json={"question_id": "s01", "answer": "uh no puedo, tengo otro plan po"})
+    assert r.status_code == 200
+    assert client.post("/api/interview/answer", headers=H, json={"question_id": "zz", "answer": "x"}).status_code == 404
+
+    proposal = client.post("/api/interview/synthesize", headers=H).json()
+    assert proposal["rules"] == ["No respondes trabajo el domingo"]
+    assert "tranquilo, leal, tallero" in llm.last_synth
+
+    client.put("/api/criterio", headers=H, json={"text": "Priorizas a tu familia y no trabajas el domingo."})
+    client.post("/api/draft", headers=H, json={"contact": "Pedro", "message": "vamos a un asado el sábado?"})
+    assert "no trabajas el domingo" in llm.last_system  # el perfil confirmado se usa al redactar
+    assert "tengo otro plan po" in llm.last_user  # la situación respondida sirve de ejemplo
+
+    client.post("/api/interview/reset", headers=H)
+    assert client.get("/api/interview/next", headers=H).json()["progress"]["answered"] == 0

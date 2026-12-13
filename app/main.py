@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import style, whatsapp_import
+from . import interview, style, whatsapp_import
 from .config import Settings, get_settings
 from .db import Store
 from .drafter import ClaudeLLM, Drafter
@@ -27,6 +27,15 @@ class DraftIn(BaseModel):
 class FeedbackIn(BaseModel):
     outcome: Literal["sent_as_is", "edited", "discarded"]
     final_text: str | None = Field(default=None, max_length=8000)
+
+class AnswerIn(BaseModel):
+    question_id: str = Field(min_length=1, max_length=10)
+    answer: str | None = Field(default=None, max_length=4000)  # vacío o null = saltar
+
+
+class ProfileIn(BaseModel):
+    text: str = Field(min_length=10, max_length=6000)
+
 
 class RuleIn(BaseModel):
     text: str = Field(min_length=3, max_length=500)
@@ -112,6 +121,54 @@ def create_app(settings: Settings | None = None, store: Store | None = None, llm
     @app.post("/api/rules/suggest", dependencies=[Depends(auth)])
     def suggest_rules():
         return {"suggestions": drafter_.suggest_rules()}
+
+    # --- Entrevista de criterio -------------------------------------------
+    def _progress() -> dict:
+        answers = store.answers()
+        answered = sum(1 for a in answers if a["answer"])
+        return {"answered": answered, "skipped": len(answers) - answered, "total": len(interview.QUESTIONS)}
+
+    @app.get("/api/interview/next", dependencies=[Depends(auth)])
+    def interview_next():
+        done = {a["question_id"] for a in store.answers()}
+        q = interview.next_question(done)
+        return {"question": interview.as_dict(q) if q else None, "progress": _progress()}
+
+    @app.get("/api/interview/answers", dependencies=[Depends(auth)])
+    def interview_answers():
+        by_id = {a["question_id"]: a["answer"] for a in store.answers()}
+        return [
+            {**interview.as_dict(q), "answer": by_id.get(q.id)} for q in interview.QUESTIONS if q.id in by_id
+        ]
+
+    @app.post("/api/interview/answer", dependencies=[Depends(auth)])
+    def interview_answer(body: AnswerIn):
+        if body.question_id not in interview.BY_ID:
+            raise HTTPException(404, "Pregunta no encontrada")
+        answer = (body.answer or "").strip() or None
+        store.save_answer(body.question_id, answer)
+        return {"ok": True, "progress": _progress()}
+
+    @app.post("/api/interview/reset", dependencies=[Depends(auth)])
+    def interview_reset():
+        store.reset_interview()
+        return {"ok": True}
+
+    @app.post("/api/interview/synthesize", dependencies=[Depends(auth)])
+    def interview_synthesize():
+        try:
+            return drafter_.synthesize_interview()
+        except RuntimeError as e:
+            raise HTTPException(422, str(e)) from e
+
+    @app.get("/api/criterio", dependencies=[Depends(auth)])
+    def get_criterio():
+        return {"text": store.get_profile("criterio")}
+
+    @app.put("/api/criterio", dependencies=[Depends(auth)])
+    def put_criterio(body: ProfileIn):
+        store.set_profile("criterio", body.text.strip())
+        return {"ok": True}
 
     # App web: la ruta /share recibe lo que compartes desde WhatsApp (Web Share Target).
     @app.get("/share")

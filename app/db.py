@@ -29,6 +29,16 @@ CREATE TABLE IF NOT EXISTS rules (
     text TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS interview_answers (
+    question_id TEXT PRIMARY KEY,
+    answer TEXT,  -- NULL = saltada
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS profile (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS drafts (
     id INTEGER PRIMARY KEY,
     contact TEXT NOT NULL,
@@ -103,6 +113,34 @@ class Store:
     def delete_rule(self, rule_id: int) -> None:
         with self.tx() as c:
             c.execute("DELETE FROM rules WHERE id = ?", (rule_id,))
+
+    # --- entrevista y perfil de criterio ----------------------------------
+    def save_answer(self, question_id: str, answer: str | None) -> None:
+        with self.tx() as c:
+            c.execute(
+                "INSERT INTO interview_answers(question_id, answer, updated_at) VALUES (?,?,?) "
+                "ON CONFLICT(question_id) DO UPDATE SET answer = excluded.answer, updated_at = excluded.updated_at",
+                (question_id, answer, _now()),
+            )
+
+    def answers(self) -> list[dict]:
+        return [dict(r) for r in self._conn.execute("SELECT * FROM interview_answers")]
+
+    def reset_interview(self) -> None:
+        with self.tx() as c:
+            c.execute("DELETE FROM interview_answers")
+
+    def set_profile(self, key: str, value: str) -> None:
+        with self.tx() as c:
+            c.execute(
+                "INSERT INTO profile(key, value, updated_at) VALUES (?,?,?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                (key, value, _now()),
+            )
+
+    def get_profile(self, key: str) -> str | None:
+        row = self._conn.execute("SELECT value FROM profile WHERE key = ?", (key,)).fetchone()
+        return row[0] if row else None
 
     # --- borradores y correcciones -----------------------------------------
     def add_draft(self, contact: str, incoming: str, result: dict) -> int:

@@ -14,6 +14,7 @@ El diseño completo está en el documento de diseño del proyecto ("Diseño v1: 
 - **Elige la más tuya** con un juez que mide la distancia entre cada versión y tu huella.
 - **Lista roja** (dinero, salud, discusiones y temas personales): en esos casos solo propone un acuse neutro y te avisa.
 - **Aprende de tus correcciones**: lo que envías se suma a tus ejemplos, y puede proponerte reglas nuevas a partir de tus cambios para que las confirmes.
+- **Entrevista de criterio**: 48 preguntas en tres bloques (tu forma de ser y tus límites, situaciones concretas y tu voz con cada persona). Con tus respuestas genera un perfil de criterio y reglas que tú corriges y confirmas. Las situaciones respondidas también sirven de ejemplo al redactar.
 - **Mide la aprobación por contacto**: qué porcentaje de borradores envías sin cambios.
 
 ## Cómo usarla
@@ -54,6 +55,7 @@ python -m pytest
 | `app/style.py` | Huella de estilo y distancia de un borrador a tu estilo |
 | `app/redlist.py` | Detección de temas de la lista roja |
 | `app/examples.py` | Busca tus respuestas reales a mensajes parecidos |
+| `app/interview.py` | Preguntas de la entrevista de criterio |
 | `app/drafter.py` | Redacción con Claude y elección de la mejor versión |
 | `app/db.py` | Almacenamiento en SQLite |
 | `app/main.py` | API y app web |
@@ -61,7 +63,6 @@ python -m pytest
 
 ## Próximos pasos
 
-1. Entrevista guiada de valores y criterio (etapa 3 del método).
-2. Prueba a ciegas: tus mensajes reales frente a los del agente, para medir si se notan.
-3. Detector entrenado para el juez, en lugar de la distancia simple.
-4. Más canales (Gmail, Telegram) y niveles de autonomía por contacto.
+1. Prueba a ciegas: tus mensajes reales frente a los del agente, para medir si se notan.
+2. Detector entrenado para el juez, en lugar de la distancia simple.
+3. Más canales (Gmail, Telegram) y niveles de autonomía por contacto.

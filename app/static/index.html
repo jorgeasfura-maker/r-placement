@@ -36,6 +36,7 @@
 <header><h1>R-PLACEMENT</h1><span class="muted" style="color:#d6ebe5" id="who"></span></header>
 <nav>
   <button data-tab="responder" class="on">Responder</button>
+  <button data-tab="entrevista">Entrevista</button>
   <button data-tab="importar">Importar chats</button>
   <button data-tab="estilo">Mi estilo</button>
   <button data-tab="reglas">Mis reglas</button>
@@ -50,6 +51,13 @@
     <textarea id="incoming"></textarea>
     <button class="btn primary" id="go">Redactar respuesta</button>
     <div id="out"></div>
+  </section>
+
+  <section id="entrevista">
+    <p class="muted">Responde como lo harías de verdad, con tus palabras. En las situaciones, escribe el mensaje tal cual lo mandarías. Puedes saltar preguntas y volver cuando quieras.</p>
+    <p id="ivProgress" class="muted"></p>
+    <div id="ivBox"></div>
+    <div id="ivEnd"></div>
   </section>
 
   <section id="importar">
@@ -100,6 +108,7 @@ function show(tab) {
   document.querySelectorAll("section").forEach((s) => s.classList.toggle("on", s.id === tab));
   if (tab === "estilo") loadProfile();
   if (tab === "reglas") loadRules();
+  if (tab === "entrevista") loadInterview();
 }
 document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => show(b.dataset.tab)));
 
@@ -192,6 +201,60 @@ $("#suggest").onclick = async () => {
     $("#suggestOut").querySelectorAll("[data-s]").forEach((b) => b.onclick = async () => { await addRule(r.suggestions[b.dataset.s]); b.closest(".card").remove(); });
   } catch (e) { $("#suggestOut").innerHTML = `<p class="warn">${esc(e.message)}</p>`; }
 };
+
+async function loadInterview() {
+  try {
+    const r = await api("/api/interview/next");
+    const p = r.progress;
+    $("#ivProgress").textContent = `${p.answered} respondidas, ${p.skipped} saltadas, de ${p.total}.`;
+    const q = r.question;
+    if (!q) {
+      $("#ivBox").innerHTML = '<div class="card"><p>Terminaste la entrevista.</p></div>';
+    } else {
+      $("#ivBox").innerHTML = `<div class="card"><span class="pill">${esc(q.block_name)}</span>
+        <p style="font-size:18px">${esc(q.text)}</p>${q.hint ? `<p class="muted">${esc(q.hint)}</p>` : ""}
+        <textarea id="ivAnswer"></textarea>
+        <button class="btn primary" id="ivSave">Guardar y seguir</button>
+        <button class="btn ghost" id="ivSkip">Saltar</button></div>`;
+      const send = async (answer) => {
+        await api("/api/interview/answer", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ question_id: q.id, answer }) });
+        loadInterview();
+      };
+      $("#ivSave").onclick = () => { const a = $("#ivAnswer").value.trim(); if (a) send(a); };
+      $("#ivSkip").onclick = () => send(null);
+    }
+    const current = await api("/api/criterio");
+    $("#ivEnd").innerHTML = `<div class="card"><h3>Tu perfil de criterio</h3>
+      ${current.text ? `<pre>${esc(current.text)}</pre>` : '<p class="muted">Aún no está confirmado.</p>'}
+      <button class="btn ghost" id="ivSynth" ${p.answered < 5 ? "disabled" : ""}>Generar perfil con mis respuestas</button>
+      ${p.answered < 5 ? '<p class="muted">Responde al menos 5 preguntas para generarlo.</p>' : ""}
+      <div id="ivProposal"></div>
+      <button class="btn ghost" id="ivReset">Empezar la entrevista de nuevo</button></div>`;
+    $("#ivReset").onclick = async () => { if (confirmReset()) { await api("/api/interview/reset", { method: "POST" }); loadInterview(); } };
+    $("#ivSynth").onclick = synthesize;
+  } catch (e) { $("#ivBox").innerHTML = `<p class="warn">${esc(e.message)}</p>`; }
+}
+function confirmReset() { return $("#ivReset").dataset.armed === "1" || (($("#ivReset").dataset.armed = "1"), ($("#ivReset").textContent = "Toca otra vez para borrar tus respuestas"), false); }
+
+async function synthesize() {
+  const box = $("#ivProposal");
+  box.innerHTML = '<p class="muted">Leyendo tus respuestas…</p>';
+  try {
+    const r = await api("/api/interview/synthesize", { method: "POST" });
+    box.innerHTML = `<label for="ivSummary">Revisa y corrige tu perfil antes de confirmarlo</label>
+      <textarea id="ivSummary" style="min-height:220px">${esc(r.summary)}</textarea>
+      <button class="btn primary" id="ivConfirm">Confirmar perfil</button>
+      <h4>Reglas propuestas</h4>${r.rules.map((t, i) => `<div class="card">${esc(t)}<br>
+        <button class="btn primary" data-r="${i}">Agregar a mis reglas</button></div>`).join("")}`;
+    $("#ivConfirm").onclick = async () => {
+      await api("/api/criterio", { method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: $("#ivSummary").value }) });
+      loadInterview();
+    };
+    box.querySelectorAll("[data-r]").forEach((b) => b.onclick = async () => { await addRule(r.rules[b.dataset.r]); b.closest(".card").remove(); });
+  } catch (e) { box.innerHTML = `<p class="warn">${esc(e.message)}</p>`; }
+}
 
 if (token()) loadContacts();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js");
