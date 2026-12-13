@@ -36,3 +36,23 @@ def test_ignores_replies_after_long_gap():
 
 def test_senders_sorted_by_volume():
     assert wa.senders(ANDROID_CHAT) == ["Pedro", "Jorge"]
+
+
+US_CHAT = """Los mensajes y las llamadas están cifrados de extremo a extremo.
+[7/14/26, 6:59:53 PM] - [Llamada]
+[10/27/26, 11:51:57 AM] Tú: Esperando el mensaje.… Esto puede demorar un poco.
+[10/27/26, 12:06:43 PM] Flo: <mensaje de voz omitido>
+[10/27/26, 12:07:00 PM] Flo: <Mensaje de album>
+[10/27/26, 12:07:10 PM] Flo: llegaste bien?
+[10/27/26, 12:09:10 PM] Tú: [Reenviado] mira esto
+[10/27/26, 12:10:10 PM] Tú: sii amor recién
+"""
+
+
+def test_month_first_dates_owner_alias_and_noise():
+    msgs = wa.parse_messages(US_CHAT)
+    assert [m.text for m in msgs] == ["llegaste bien?", "sii amor recién"]
+    assert msgs[0].ts == datetime(2026, 10, 27, 12, 7, 10)
+    assert wa.detect_owner(US_CHAT) == "Tú"
+    pairs, own = wa.build_pairs(US_CHAT, "Tú")
+    assert pairs[0].reply == "sii amor recién" and pairs[0].delay_seconds == 180

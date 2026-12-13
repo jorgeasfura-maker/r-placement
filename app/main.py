@@ -69,8 +69,10 @@ def create_app(settings: Settings | None = None, store: Store | None = None, llm
         if len(raw_bytes) > MAX_UPLOAD_BYTES:
             raise HTTPException(413, "Archivo demasiado grande")
         raw = raw_bytes.decode("utf-8", errors="replace")
-        owner = owner or settings.owner_name
         people = whatsapp_import.senders(raw)
+        owner = owner or whatsapp_import.detect_owner(raw) or settings.owner_name
+        if owner and owner.lower() not in (p.lower() for p in people):
+            owner = whatsapp_import.detect_owner(raw) or owner
         if not owner or owner.lower() not in (p.lower() for p in people):
             raise HTTPException(400, {"error": "No encontré tu nombre en el chat", "senders": people})
         pairs, own = whatsapp_import.build_pairs(raw, owner)

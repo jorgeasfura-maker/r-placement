@@ -35,7 +35,17 @@ _SKIP = (
     "eliminaste este mensaje",
     "this message was deleted",
     "<se editó este mensaje.>",
+    "esperando el mensaje",  # mensajes que WhatsApp no pudo descifrar al exportar
+    "waiting for this message",
+    "omitido",
+    "omitted",
+    "[reenviado]",  # reenviados: no los escribiste tú
+    "[forwarded]",
 )
+_ONLY_TAG = re.compile(r"^<[^>]*>$")  # "<Mensaje de album>", "<adjunto: ...>"
+
+# Cómo aparece tu nombre cuando exportas desde tu propio teléfono.
+OWNER_ALIASES = ("tú", "tu", "yo", "you")
 
 
 @dataclass
@@ -75,8 +85,21 @@ class Pair:
     ts: datetime
 
 
-def _parse_ts(date: str, time: str, ampm: str | None) -> datetime:
+def _day_first(dates: list[str]) -> bool:
+    """WhatsApp usa día/mes o mes/día según el idioma del teléfono. Se deduce de las fechas."""
+    for date in dates:
+        a, b = (int(x) for x in date.split("/")[:2])
+        if a > 12:
+            return True
+        if b > 12:
+            return False
+    return True
+
+
+def _parse_ts(date: str, time: str, ampm: str | None, day_first: bool = True) -> datetime:
     d, m, y = date.split("/")
+    if not day_first:
+        d, m = m, d
     y = int(y)
     if y < 100:
         y += 2000
@@ -93,20 +116,33 @@ def _parse_ts(date: str, time: str, ampm: str | None) -> datetime:
 
 
 def parse_messages(raw: str) -> list[Message]:
+    lines = [l.replace("\u202f", " ").replace("\u200e", "").rstrip() for l in raw.splitlines()]
+    matches = [_ANDROID.match(l) or _IOS.match(l) for l in lines]
+    day_first = _day_first([m.group("date") for m in matches if m])
     messages: list[Message] = []
-    for line in raw.splitlines():
-        line = line.replace(" ", " ").replace("‎", "").rstrip()
-        match = _ANDROID.match(line) or _IOS.match(line)
+    for line, match in zip(lines, matches):
         if match:
             rest = match.group("rest")
             if ": " not in rest:
                 continue  # aviso del sistema (alguien se unió, cambió el número, etc.)
             sender, text = rest.split(": ", 1)
-            ts = _parse_ts(match.group("date"), match.group("time"), match.group("ampm"))
+            ts = _parse_ts(match.group("date"), match.group("time"), match.group("ampm"), day_first)
             messages.append(Message(sender.strip(), text.strip(), ts))
         elif messages and line:
             messages[-1].text += "\n" + line  # continuación de un mensaje con varias líneas
-    return [m for m in messages if m.text and not any(s in m.text.lower() for s in _SKIP)]
+    return [
+        m
+        for m in messages
+        if m.text and not _ONLY_TAG.match(m.text) and not any(s in m.text.lower() for s in _SKIP)
+    ]
+
+
+def detect_owner(raw: str) -> str | None:
+    """Si exportaste desde tu teléfono, tus mensajes salen como "Tú"."""
+    for name in senders(raw):
+        if name.lower() in OWNER_ALIASES:
+            return name
+    return None
 
 
 def group_turns(messages: list[Message]) -> list[Turn]:
