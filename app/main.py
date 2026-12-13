@@ -37,6 +37,13 @@ class ProfileIn(BaseModel):
     text: str = Field(min_length=10, max_length=6000)
 
 
+class ContactInfoIn(BaseModel):
+    real_name: str | None = Field(default=None, max_length=200)
+    nickname: str | None = Field(default=None, max_length=100)
+    relation: str | None = Field(default=None, max_length=100)
+    notes: str | None = Field(default=None, max_length=1000)
+
+
 class RuleIn(BaseModel):
     text: str = Field(min_length=3, max_length=500)
 
@@ -102,6 +109,16 @@ def create_app(settings: Settings | None = None, store: Store | None = None, llm
         except KeyError:
             raise HTTPException(404, "Borrador no encontrado")
         return {"ok": True}
+
+    @app.get("/api/contacts", dependencies=[Depends(auth)])
+    def list_contacts():
+        return store.contacts()
+
+    @app.put("/api/contacts/{contact}", dependencies=[Depends(auth)])
+    def put_contact(contact: str, body: ContactInfoIn):
+        clean = lambda v: (v or "").strip() or None
+        store.set_contact_info(contact, clean(body.real_name), clean(body.nickname), clean(body.relation), clean(body.notes))
+        return store.contact_info(contact)
 
     @app.get("/api/stats", dependencies=[Depends(auth)])
     def stats():

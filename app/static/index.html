@@ -177,6 +177,21 @@ async function loadProfile() {
     $("#profileOut").innerHTML = `<div class="card"><h3>Así escribes</h3><pre>${esc(p.description)}</pre></div>
       <div class="card"><h3>Aprobación por contacto</h3>${Object.entries(stats).map(([c, s]) =>
         `<p>${esc(c)}: ${Math.round(s.approval_rate * 100)}% enviado sin cambios (${s.sent_as_is + s.edited + s.discarded} borradores)</p>`).join("") || '<p class="muted">Aún no hay borradores revisados.</p>'}</div>`;
+    const contacts = await api("/api/contacts");
+    $("#profileOut").insertAdjacentHTML("beforeend", `<div class="card"><h3>Tus contactos</h3>
+      <p class="muted">Cómo se llama cada uno, cómo le dices y qué relación tienen. El agente lo usa al redactar.</p>
+      ${contacts.map((c, i) => `<div class="card"><strong>${esc(c.contact)}</strong> <span class="muted">${c.n} ejemplos</span>
+        <label>Nombre real</label><input data-f="real_name" data-i="${i}" value="${esc(c.real_name)}">
+        <label>Cómo le dices</label><input data-f="nickname" data-i="${i}" value="${esc(c.nickname)}">
+        <label>Relación</label><input data-f="relation" data-i="${i}" value="${esc(c.relation)}" placeholder="pareja, amigo, familia, trabajo…">
+        <label>Notas</label><input data-f="notes" data-i="${i}" value="${esc(c.notes)}">
+        <button class="btn ghost" data-save="${i}">Guardar</button></div>`).join("") || '<p class="muted">Importa un chat primero.</p>'}</div>`);
+    $("#profileOut").querySelectorAll("[data-save]").forEach((b) => b.onclick = async () => {
+      const i = b.dataset.save, body = {};
+      $("#profileOut").querySelectorAll(`[data-i="${i}"]`).forEach((el) => body[el.dataset.f] = el.value);
+      await api(`/api/contacts/${encodeURIComponent(contacts[i].contact)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      b.textContent = "Guardado";
+    });
   } catch (e) { $("#profileOut").innerHTML = `<p class="warn">${esc(e.message)}</p>`; }
 }
 

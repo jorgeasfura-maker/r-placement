@@ -121,3 +121,15 @@ def test_interview_flow_feeds_drafts(setup):
 
     client.post("/api/interview/reset", headers=H)
     assert client.get("/api/interview/next", headers=H).json()["progress"]["answered"] == 0
+
+
+def test_contact_nickname_resolves_and_reaches_prompt(setup):
+    client, llm, _ = setup
+    client.post("/api/import", headers=H, files={"file": ("chat.txt", ANDROID_CHAT.encode())}, data={"owner": "Jorge"})
+    r = client.put("/api/contacts/Pedro", headers=H,
+                   json={"real_name": "José Pedro", "nickname": "Pechi", "relation": "amigo"})
+    assert r.json()["nickname"] == "Pechi"
+    assert client.get("/api/contacts", headers=H).json()[0]["nickname"] == "Pechi"
+    d = client.post("/api/draft", headers=H, json={"contact": "pechi", "message": "vamos a la pega?"}).json()
+    assert d["contact"] == "Pedro"  # el apodo se resuelve al contacto de WhatsApp
+    assert 'le dice "Pechi"' in llm.last_system and "José Pedro" in llm.last_system

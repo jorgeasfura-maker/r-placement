@@ -55,6 +55,9 @@ final, no lo pongas; si escribe varios mensajes cortos, sepáralos con un salto 
 Así escribe {owner} (medido de sus mensajes reales):
 {style}
 
+Sobre la persona que escribe:
+{about}
+
 Perfil de criterio de {owner} (confirmado por {owner}):
 {criterio}
 
@@ -115,12 +118,30 @@ class Drafter:
             return style.fingerprint(own, self.store.delays(contact)), f"con {contact}"
         return style.fingerprint(self.store.own_texts(), self.store.delays()), "en general"
 
+    def _about(self, contact: str) -> str:
+        info = self.store.contact_info(contact) or {}
+        lines = [f"- En WhatsApp aparece como: {contact}"]
+        if info.get("real_name"):
+            lines.append(f"- Nombre real: {info['real_name']}")
+        if info.get("nickname"):
+            lines.append(
+                f"- {self.owner} le dice \"{info['nickname']}\". Úsalo solo si en sus ejemplos reales "
+                "lo nombra así; si no, imita cómo lo llama en los ejemplos."
+            )
+        if info.get("relation"):
+            lines.append(f"- Relación: {info['relation']}")
+        if info.get("notes"):
+            lines.append(f"- Notas de {self.owner}: {info['notes']}")
+        return "\n".join(lines)
+
     def draft(self, contact: str, incoming: str) -> dict:
+        contact = self.store.resolve_contact(contact)
         fp, scope = self._fingerprint(contact)
         rules = "\n".join(f"- {r['text']}" for r in self.store.rules()) or "(ninguna todavía)"
         system = SYSTEM.format(
             owner=self.owner,
             style=f"Estilo {scope}:\n" + style.describe(fp),
+            about=self._about(contact),
             criterio=self.store.get_profile("criterio") or "(aún no hay entrevista confirmada)",
             rules=rules,
         )

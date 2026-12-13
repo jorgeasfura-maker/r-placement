@@ -39,6 +39,13 @@ CREATE TABLE IF NOT EXISTS profile (
     value TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS contact_info (
+    contact TEXT PRIMARY KEY,      -- nombre tal como sale en WhatsApp
+    real_name TEXT,
+    nickname TEXT,                 -- cómo le dices tú
+    relation TEXT,                 -- pareja, amigo, familia, trabajo, cliente...
+    notes TEXT
+);
 CREATE TABLE IF NOT EXISTS drafts (
     id INTEGER PRIMARY KEY,
     contact TEXT NOT NULL,
@@ -98,9 +105,36 @@ class Store:
 
     def contacts(self) -> list[dict]:
         rows = self._conn.execute(
-            "SELECT contact, COUNT(*) AS n FROM pairs GROUP BY contact ORDER BY n DESC"
+            "SELECT p.contact, COUNT(*) AS n, i.real_name, i.nickname, i.relation, i.notes FROM pairs p "
+            "LEFT JOIN contact_info i ON lower(i.contact) = lower(p.contact) GROUP BY p.contact ORDER BY n DESC"
         )
         return [dict(r) for r in rows]
+
+    # --- datos de cada contacto -------------------------------------------
+    def set_contact_info(self, contact: str, real_name: str | None, nickname: str | None,
+                         relation: str | None, notes: str | None) -> None:
+        with self.tx() as c:
+            c.execute(
+                "INSERT INTO contact_info(contact, real_name, nickname, relation, notes) VALUES (?,?,?,?,?) "
+                "ON CONFLICT(contact) DO UPDATE SET real_name = excluded.real_name, nickname = excluded.nickname, "
+                "relation = excluded.relation, notes = excluded.notes",
+                (contact, real_name, nickname, relation, notes),
+            )
+
+    def contact_info(self, contact: str) -> dict | None:
+        row = self._conn.execute(
+            "SELECT * FROM contact_info WHERE lower(contact) = lower(?)", (contact,)
+        ).fetchone()
+        return dict(row) if row else None
+
+    def resolve_contact(self, name: str) -> str:
+        """Acepta el nombre de WhatsApp, el nombre real o el apodo, y devuelve el nombre de WhatsApp."""
+        row = self._conn.execute(
+            "SELECT contact FROM contact_info WHERE lower(contact) = lower(?) OR lower(real_name) = lower(?) "
+            "OR lower(nickname) = lower(?)",
+            (name, name, name),
+        ).fetchone()
+        return row[0] if row else name
 
     # --- reglas de criterio -----------------------------------------------
     def add_rule(self, text: str) -> int:
