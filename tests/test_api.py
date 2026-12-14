@@ -255,3 +255,17 @@ def test_offline_never_reuses_red_list_replies():
     d = client.post("/api/draft", headers=H, json={"contact": "Pedro", "message": "me pasai lo del asado"}).json()
     texts = [d["reply"]] + [a["text"] for a in d["alternatives"]]
     assert not any("transfiero" in t for t in texts)
+
+
+def test_local_only_needs_no_key_and_no_api():
+    store = Store(":memory:")
+    app = create_app(Settings(app_token="", owner_name="Jorge", db_path=":memory:", model="x", local_only=True), store, FakeLLM())
+    client = TestClient(app, client=("127.0.0.1", 50000))
+    h = client.get("/api/health").json()
+    assert h["local_only"] is True and h["api"] is False
+    client.post("/api/import", files={"file": ("chat.txt", ANDROID_CHAT.encode())}, data={"owner": "Jorge"})
+    d = client.post("/api/draft", json={"contact": "Pedro", "message": "vamos a la pega mañana?"}).json()
+    assert d["mode"] == "sin_api" and "API" not in d["notice"]
+    # desde otro equipo de la red sí pide clave
+    other = TestClient(app, client=("192.168.1.20", 50000))
+    assert other.post("/api/draft", json={"contact": "Pedro", "message": "hola"}).status_code == 401

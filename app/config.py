@@ -11,6 +11,8 @@ class Settings:
     db_path: str
     model: str
     draft_mode: str = "auto"  # auto | sin_api
+    # Solo en este computador: sin API de Claude y sin clave para quien entra desde el mismo equipo.
+    local_only: bool = False
 
 
 def get_settings() -> Settings:
@@ -20,4 +22,5 @@ def get_settings() -> Settings:
         db_path=os.environ.get("DB_PATH", "data/r-placement.db"),
         model=os.environ.get("CLAUDE_MODEL", "claude-opus-5-5"),
         draft_mode=os.environ.get("DRAFT_MODE", "auto"),
+        local_only=os.environ.get("LOCAL_ONLY", "").strip().lower() in ("1", "true", "si", "sí", "yes"),
     )

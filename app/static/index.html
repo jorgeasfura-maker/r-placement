@@ -34,6 +34,7 @@
   .pill { display:inline-block; font-size:12px; padding:2px 8px; border-radius:99px; background:#eef1f0; margin-right:4px; }
   pre { white-space:pre-wrap; font:14px/1.5 ui-monospace, monospace; }
   li { margin:6px 0; }
+  body.local .needs-api { display:none !important; }
 </style>
 </head>
 <body>
@@ -44,9 +45,9 @@
   <button data-tab="audios">Audios</button>
   <button data-tab="importar">Importar chats</button>
   <button data-tab="estilo">Mi estilo</button>
-  <button data-tab="ciegas">Prueba a ciegas</button>
+  <button data-tab="ciegas" class="needs-api">Prueba a ciegas</button>
   <button data-tab="reglas">Mis reglas</button>
-  <button data-tab="ajustes">Ajustes</button>
+  <button data-tab="ajustes" class="needs-api">Ajustes</button>
 </nav>
 <main>
   <section id="responder" class="on">
@@ -119,7 +120,7 @@
     <label for="ruleText">Nueva regla</label>
     <input id="ruleText" placeholder="Ej: A clientes nuevos siempre les propongo una llamada primero">
     <button class="btn primary" id="addRule">Agregar</button>
-    <button class="btn ghost" id="suggest">Proponer reglas a partir de mis correcciones</button>
+    <button class="btn ghost needs-api" id="suggest">Proponer reglas a partir de mis correcciones</button>
     <div id="suggestOut"></div>
   </section>
 
@@ -139,7 +140,7 @@ const token = () => localStorage.getItem("rp_token") || "";
 async function api(path, opts = {}) {
   const res = await fetch(path, { ...opts, headers: { ...(opts.headers || {}), Authorization: "Bearer " + token() } });
   const body = await res.json().catch(() => ({}));
-  if (res.status === 401) {
+  if (res.status === 401 && !LOCAL) {
     show("ajustes");
     $("#token").focus();
     $("#tokenMsg").textContent = "Falta la clave de la app o no es correcta.";
@@ -164,7 +165,16 @@ document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click
 const params = new URLSearchParams(location.search);
 const shared = [params.get("title"), params.get("text")].filter(Boolean).join("\n");
 if (shared) $("#incoming").value = shared;
-if (!token()) show("ajustes");
+// Modo local: sin clave y sin las funciones que necesitan la API de Claude.
+let LOCAL = false;
+fetch("/api/health").then((r) => r.json()).then((h) => {
+  LOCAL = !!h.local_only;
+  if (LOCAL) {
+    document.body.classList.add("local");
+    if (document.querySelector("section#ajustes.on")) show("responder");
+  } else if (!token()) show("ajustes");
+  loadContacts();
+}).catch(() => { if (!token()) show("ajustes"); });
 
 $("#saveToken").onclick = () => { localStorage.setItem("rp_token", $("#token").value.trim()); $("#tokenMsg").textContent = ""; show("responder"); loadContacts(); };
 
@@ -376,7 +386,7 @@ async function loadInterview() {
     const current = await api("/api/criterio");
     $("#ivEnd").innerHTML = `<div class="card"><h3>Tu perfil de criterio</h3>
       ${current.text ? `<pre>${esc(current.text)}</pre>` : '<p class="muted">Aún no está confirmado.</p>'}
-      <button class="btn ghost" id="ivSynth" ${p.answered < 5 ? "disabled" : ""}>Generar perfil con mis respuestas</button>
+      <button class="btn ghost needs-api" id="ivSynth" ${p.answered < 5 ? "disabled" : ""}>Generar perfil con mis respuestas</button>
       ${p.answered < 5 ? '<p class="muted">Responde al menos 5 preguntas para generarlo.</p>' : ""}
       <div id="ivProposal"></div>
       <button class="btn ghost" id="ivReset">Empezar la entrevista de nuevo</button></div>`;

@@ -26,6 +26,10 @@ El diseño completo está en el documento de diseño del proyecto ("Diseño v1: 
 - **Prueba a ciegas**: un juego que muestra tu respuesta real y la del agente, y mide semana a semana si aún las distingues. Necesita borradores hechos con Claude.
 - **Mide la aprobación por contacto**: qué porcentaje de borradores envías sin cambios.
 
+## Modo local (solo este computador)
+
+Con `LOCAL_ONLY=1` y la app escuchando en `127.0.0.1:8000`, todo corre en tu computador: no llama a la API de Claude, no pide clave a quien entra desde el mismo equipo y esconde lo que necesita la API (Ajustes, prueba a ciegas, generar perfil y proponer reglas). Desde otro equipo de la red sigue pidiendo `APP_TOKEN`.
+
 ## Modo sin API
 
 Sin credencial de Claude, la app funciona igual en **modo sin API**: al pegar un mensaje te muestra lo que tú mismo respondiste antes a los mensajes más parecidos, para que copies o adaptes. La entrevista, la importación de chats, tu huella de estilo y los contactos también funcionan sin API. Solo redactar respuestas nuevas y generar el perfil de criterio la necesitan. Para forzar este modo aunque tengas credencial, pon `DRAFT_MODE=sin_api` en `.env`.

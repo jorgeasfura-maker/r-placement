@@ -6,7 +6,7 @@ import hmac
 from pathlib import Path
 from typing import Literal
 
-from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import BackgroundTasks, Depends, Request, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -66,23 +66,30 @@ class RuleIn(BaseModel):
 
 def create_app(settings: Settings | None = None, store: Store | None = None, llm=None) -> FastAPI:
     settings = settings or get_settings()
-    if not settings.app_token:
+    if not settings.app_token and not settings.local_only:
         raise RuntimeError("Define APP_TOKEN antes de iniciar la app.")
     store = store or Store(settings.db_path)
-    if llm is None and settings.draft_mode != "sin_api":
+    if settings.local_only:
+        llm = None  # modo local: nunca se llama a la API de Claude
+    elif llm is None and settings.draft_mode != "sin_api":
         llm = ClaudeLLM(settings.model)
     drafter_ = Drafter(store, llm, settings.owner_name or "el usuario")
+    if settings.local_only:
+        drafter_.offline_reason = "local"
 
     app = FastAPI(title="R-PLACEMENT", version="0.1.0")
 
-    def auth(authorization: str = Header(default="")) -> None:
+    def auth(request: Request, authorization: str = Header(default="")) -> None:
+        # Modo local: quien entra desde este mismo computador no necesita clave.
+        if settings.local_only and request.client and request.client.host in ("127.0.0.1", "::1"):
+            return
         token = authorization.removeprefix("Bearer ").strip()
-        if not hmac.compare_digest(token.encode(), settings.app_token.encode()):
+        if not settings.app_token or not hmac.compare_digest(token.encode(), settings.app_token.encode()):
             raise HTTPException(401, "Token inválido")
 
     @app.get("/api/health")
     def health():
-        return {"ok": True}
+        return {"ok": True, "local_only": settings.local_only, "api": drafter_.llm is not None}
 
     @app.post("/api/import", dependencies=[Depends(auth)])
     async def import_chat(

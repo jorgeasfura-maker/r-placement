@@ -124,6 +124,7 @@ class Drafter:
         self.store = store
         self.llm = llm
         self.owner = owner
+        self.offline_reason = "sin credencial de Claude"
         self._cache_key: tuple | None = None
         self._cache: dict = {}
 
@@ -221,14 +222,18 @@ class Drafter:
             "doubts": None if options else "No encontré respuestas tuyas a mensajes parecidos. Importa más chats.",
             "style_scope": "tus respuestas reales",
             "warning": "Tema de lista roja: responde tú el fondo." if red_topics else None,
-            "notice": f"Modo sin API ({reason}): son respuestas que tú escribiste antes a mensajes parecidos.",
+            "notice": (
+                "Son respuestas que tú escribiste antes a mensajes parecidos."
+                if reason == "local"
+                else f"Modo sin API ({reason}): son respuestas que tú escribiste antes a mensajes parecidos."
+            ),
             "_similar": [p for _, p in matches[:8]],
         }
 
     def _compose(self, contact: str, incoming: str, context: list[str], hour: int | None,
                  weekday: int | None, exclude_id: int | None = None) -> dict:
         if self.llm is None:
-            return self._compose_offline(contact, incoming, context, "sin credencial de Claude", exclude_id)
+            return self._compose_offline(contact, incoming, context, self.offline_reason, exclude_id)
         try:
             return self._compose_with_llm(contact, incoming, context, hour, weekday, exclude_id)
         except NoCredentials as e:
