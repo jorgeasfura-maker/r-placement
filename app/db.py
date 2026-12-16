@@ -77,6 +77,22 @@ CREATE TABLE IF NOT EXISTS blind_rounds (
     created_at TEXT NOT NULL,
     answered_at TEXT
 );
+CREATE TABLE IF NOT EXISTS practice (
+    id INTEGER PRIMARY KEY,
+    contact TEXT NOT NULL,
+    incoming TEXT NOT NULL,
+    ts TEXT NOT NULL,
+    answer TEXT,                   -- lo que escribiste al practicar
+    skipped INTEGER NOT NULL DEFAULT 0,
+    answered_at TEXT,
+    UNIQUE (contact, ts, incoming)
+);
+CREATE TABLE IF NOT EXISTS labels (
+    id INTEGER PRIMARY KEY,
+    text TEXT NOT NULL UNIQUE,
+    is_me INTEGER NOT NULL,        -- 1 = "lo diría yo", 0 = "no lo diría"
+    created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS drafts (
     id INTEGER PRIMARY KEY,
     contact TEXT NOT NULL,
@@ -275,6 +291,57 @@ class Store:
                 )
                 c.execute("INSERT INTO own_messages(contact, text) VALUES (?,?)", (draft["contact"], final_text))
 
+    # --- práctica: mensajes que contestaste con audio --------------------------------
+    def add_practice(self, items: list[dict]) -> int:
+        with self.tx() as c:
+            before = c.total_changes
+            c.executemany(
+                "INSERT OR IGNORE INTO practice(contact, incoming, ts) VALUES (?,?,?)",
+                [(i["contact"], i["incoming"], i["ts"]) for i in items],
+            )
+            return c.total_changes - before
+
+    def next_practice(self) -> dict | None:
+        row = self._conn.execute(
+            "SELECT * FROM practice WHERE answer IS NULL AND skipped = 0 ORDER BY ts DESC LIMIT 1"
+        ).fetchone()
+        return dict(row) if row else None
+
+    def practice_counts(self) -> dict:
+        r = self._conn.execute(
+            "SELECT COUNT(*), SUM(answer IS NOT NULL), SUM(skipped) FROM practice").fetchone()
+        total, done, skipped = r[0] or 0, r[1] or 0, r[2] or 0
+        return {"total": total, "answered": done, "skipped": skipped, "pending": total - done - skipped}
+
+    def answer_practice(self, practice_id: int, answer: str | None) -> bool:
+        row = self._conn.execute("SELECT * FROM practice WHERE id = ?", (practice_id,)).fetchone()
+        if not row:
+            return False
+        with self.tx() as c:
+            if not answer:
+                c.execute("UPDATE practice SET skipped = 1, answered_at = ? WHERE id = ?", (_now(), practice_id))
+                return True
+            c.execute("UPDATE practice SET answer = ?, answered_at = ? WHERE id = ?", (answer, _now(), practice_id))
+            # tu respuesta escrita se vuelve un ejemplo real más
+            c.execute(
+                "INSERT INTO pairs(contact, incoming, reply, ts, source) VALUES (?,?,?,?, 'practice')",
+                (row["contact"], row["incoming"], answer, row["ts"]),
+            )
+            c.execute("INSERT INTO own_messages(contact, text) VALUES (?,?)", (row["contact"], answer))
+        return True
+
+    # --- entrenamiento: "¿lo dirías tú?" ------------------------------------------------
+    def add_label(self, text: str, is_me: bool) -> None:
+        with self.tx() as c:
+            c.execute(
+                "INSERT INTO labels(text, is_me, created_at) VALUES (?,?,?) "
+                "ON CONFLICT(text) DO UPDATE SET is_me = excluded.is_me",
+                (text, int(is_me), _now()),
+            )
+
+    def labels(self) -> list[dict]:
+        return [dict(r) for r in self._conn.execute("SELECT text, is_me FROM labels")]
+
     # --- detector, modo sombra y prueba a ciegas --------------------------------
     def incoming_texts(self) -> list[str]:
         """Lo que te escriben otras personas, mensaje por mensaje."""
@@ -297,7 +364,8 @@ class Store:
 
     def data_version(self) -> tuple:
         q = "SELECT (SELECT COUNT(*) FROM own_messages), (SELECT COUNT(*) FROM pairs), " \
-            "(SELECT COUNT(*) FROM drafts WHERE outcome IS NOT NULL), (SELECT COUNT(*) FROM shadow_runs)"
+            "(SELECT COUNT(*) FROM drafts WHERE outcome IS NOT NULL), (SELECT COUNT(*) FROM shadow_runs), " \
+            "(SELECT COUNT(*) FROM labels)"
         return tuple(self._conn.execute(q).fetchone())
 
     def add_shadow(self, rows: list[dict]) -> None:

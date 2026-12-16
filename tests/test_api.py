@@ -51,7 +51,7 @@ def test_import_draft_and_feedback_flow(setup):
     client, llm, store = setup
     r = client.post("/api/import", headers=H, files={"file": ("chat.txt", ANDROID_CHAT.encode())}, data={"owner": "Jorge"})
     assert r.status_code == 200, r.text
-    assert r.json() == {"contact": "Pedro", "pairs": 2, "own_messages": 3}
+    assert r.json() == {"contact": "Pedro", "pairs": 2, "own_messages": 3, "practice": 0}
 
     r = client.post("/api/draft", headers=H, json={"contact": "Pedro", "message": "vamos a la pega mañana?"})
     assert r.status_code == 200, r.text

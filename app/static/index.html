@@ -42,6 +42,7 @@
 <nav>
   <button data-tab="responder" class="on">Responder</button>
   <button data-tab="entrevista">Entrevista</button>
+  <button data-tab="entrenar">Entrenar</button>
   <button data-tab="audios">Audios</button>
   <button data-tab="importar">Importar chats</button>
   <button data-tab="estilo">Mi estilo</button>
@@ -70,6 +71,20 @@
     <p id="ivProgress" class="muted"></p>
     <div id="ivBox"></div>
     <div id="ivEnd"></div>
+  </section>
+
+  <section id="entrenar">
+    <div class="card">
+      <h3>Practicar</h3>
+      <p class="muted">Mensajes reales que respondiste con un audio. Escribe cómo lo responderías por escrito: cada respuesta se vuelve un ejemplo tuyo más.</p>
+      <p id="prCount" class="muted"></p>
+      <div id="prBox"></div>
+    </div>
+    <div class="card">
+      <h3>¿Lo dirías tú?</h3>
+      <p class="muted">Mensajes en los que el detector duda si son tuyos. Algunos son tuyos y otros de tus contactos. Dile si tú lo escribirías así.</p>
+      <div id="trBox"></div>
+    </div>
   </section>
 
   <section id="audios">
@@ -120,7 +135,7 @@
     <label for="ruleText">Nueva regla</label>
     <input id="ruleText" placeholder="Ej: A clientes nuevos siempre les propongo una llamada primero">
     <button class="btn primary" id="addRule">Agregar</button>
-    <button class="btn ghost needs-api" id="suggest">Proponer reglas a partir de mis correcciones</button>
+    <button class="btn ghost" id="suggest">Proponer reglas a partir de mis correcciones</button>
     <div id="suggestOut"></div>
   </section>
 
@@ -158,6 +173,7 @@ function show(tab) {
   if (tab === "entrevista") loadInterview();
   if (tab === "audios") loadAudios();
   if (tab === "ciegas") loadBlind();
+  if (tab === "entrenar") { loadPractice(); loadTrain(); }
 }
 document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => show(b.dataset.tab)));
 
@@ -241,7 +257,8 @@ $("#doImport").onclick = async () => {
   fd.append("file", f); fd.append("owner", $("#owner").value); fd.append("contact", $("#importContact").value);
   try {
     const r = await api("/api/import", { method: "POST", body: fd });
-    $("#importOut").innerHTML = `<p>Listo: ${r.pairs} ejemplos de respuesta y ${r.own_messages} mensajes tuyos con ${esc(r.contact)}.</p>`;
+    $("#importOut").innerHTML = `<p>Listo: ${r.pairs} ejemplos de respuesta y ${r.own_messages} mensajes tuyos con ${esc(r.contact)}.</p>`
+      + (r.practice ? `<p class="muted">${r.practice} mensajes que respondiste con audio quedaron para practicar en Entrenar.</p>` : "");
     loadContacts();
   } catch (e) { $("#importOut").innerHTML = `<p class="warn">${esc(e.message)}</p>`; }
 };
@@ -258,6 +275,13 @@ async function loadProfile() {
       <div class="card"><h3>Aprobación por contacto</h3>${Object.entries(stats).map(([c, s]) =>
         `<p>${esc(c)}: ${Math.round(s.approval_rate * 100)}% enviado sin cambios (${s.sent_as_is + s.edited + s.discarded} borradores)</p>`).join("") || '<p class="muted">Aún no hay borradores revisados.</p>'}</div>`;
     loadDetector(); loadShadow();
+    api("/api/contact-words").then((cw) => {
+      const rows = Object.entries(cw).filter(([, v]) => v.words.length || v.emojis.length);
+      if (!rows.length) return;
+      $("#detCard").insertAdjacentHTML("beforebegin", `<div class="card"><h3>Lo que dices con cada persona</h3>
+        <p class="muted">Palabras y emojis que usas con alguien mucho más que con el resto.</p>
+        ${rows.map(([c, v]) => `<p><strong>${esc(c)}:</strong> ${esc(v.words.join(", "))} ${esc(v.emojis.join(" "))}</p>`).join("")}</div>`);
+    }).catch(() => {});
     const contacts = await api("/api/contacts");
     $("#profileOut").insertAdjacentHTML("beforeend", `<div class="card"><h3>Tus contactos</h3>
       <p class="muted">Cómo se llama cada uno, cómo le dices y qué relación tienen. El agente lo usa al redactar.</p>
@@ -328,6 +352,41 @@ async function loadBlind() {
   } catch (e) {
     out.innerHTML = `<p class="muted">${esc(e.message)}. El juego compara respuestas del agente redactadas con Claude contra las tuyas; en modo sin API el agente reutiliza tus propias respuestas, así que no hay nada que adivinar.</p>`;
   }
+}
+
+async function loadPractice() {
+  try {
+    const r = await api("/api/practice/next");
+    const c = r.counts;
+    $("#prCount").textContent = c.total ? `Llevas ${c.answered} de ${c.total}. Quedan ${c.pending}.` : "";
+    if (!r.item) {
+      $("#prBox").innerHTML = `<p class="muted">${c.total ? "Terminaste. Importa más chats para tener más." : "Aún no hay mensajes. Importa (o vuelve a importar) un chat que tenga audios tuyos."}</p>`;
+      return;
+    }
+    $("#prBox").innerHTML = `<p class="muted">${esc(r.item.contact)} te escribió:</p><p class="reply">${esc(r.item.incoming)}</p>
+      <label for="prAns">Cómo le responderías por escrito</label><textarea id="prAns"></textarea>
+      <button class="btn primary" id="prSave">Guardar</button><button class="btn ghost" id="prSkip">Saltar</button>`;
+    const send = async (answer) => {
+      await api(`/api/practice/${r.item.id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ answer }) });
+      loadPractice();
+    };
+    $("#prSave").onclick = () => { const a = $("#prAns").value.trim(); if (a) send(a); };
+    $("#prSkip").onclick = () => send(null);
+  } catch (e) { $("#prBox").innerHTML = `<p class="warn">${esc(e.message)}</p>`; }
+}
+
+async function loadTrain() {
+  try {
+    const r = await api("/api/train/next");
+    if (!r.text) { $("#trBox").innerHTML = '<p class="muted">Importa chats para empezar.</p>'; return; }
+    $("#trBox").innerHTML = `<p class="reply">${esc(r.text)}</p>
+      <button class="btn primary" data-me="1">Lo diría yo</button><button class="btn ghost" data-me="0">No lo diría</button>
+      <p class="muted">Llevas ${r.labeled} respuestas.</p>`;
+    $("#trBox").querySelectorAll("[data-me]").forEach((b) => b.onclick = async () => {
+      await api("/api/train", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: r.text, is_me: b.dataset.me === "1" }) });
+      loadTrain();
+    });
+  } catch (e) { $("#trBox").innerHTML = `<p class="warn">${esc(e.message)}</p>`; }
 }
 
 async function loadRules() {

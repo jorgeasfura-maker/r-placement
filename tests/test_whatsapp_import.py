@@ -51,8 +51,20 @@ US_CHAT = """Los mensajes y las llamadas están cifrados de extremo a extremo.
 
 def test_month_first_dates_owner_alias_and_noise():
     msgs = wa.parse_messages(US_CHAT)
-    assert [m.text for m in msgs] == ["llegaste bien?", "sii amor recién"]
-    assert msgs[0].ts == datetime(2026, 10, 27, 12, 7, 10)
+    assert [m.text for m in msgs] == ["[audio]", "llegaste bien?", "sii amor recién"]
+    assert msgs[1].ts == datetime(2026, 10, 27, 12, 7, 10)
     assert wa.detect_owner(US_CHAT) == "Tú"
     pairs, own = wa.build_pairs(US_CHAT, "Tú")
     assert pairs[0].reply == "sii amor recién" and pairs[0].delay_seconds == 180
+
+
+def test_audio_answers_become_practice():
+    raw = ("[12/13/26, 9:00:00 PM] Flo: <mensaje de voz omitido>\n"
+           "[12/13/26, 9:00:10 PM] Flo: qué haces mañana?\n"
+           "[12/13/26, 9:05:00 PM] Tú: <mensaje de voz omitido>\n"
+           "[12/13/26, 9:06:00 PM] Flo: ya amor\n"
+           "[12/13/26, 9:07:00 PM] Tú: te amo\n")
+    pairs, own, practice = wa.analyze(raw, "Tú")
+    assert practice == [{"contact": "Flo", "incoming": "qué haces mañana?", "ts": "2026-12-13T21:05:00"}]
+    assert [(p.incoming, p.reply) for p in pairs] == [("ya amor", "te amo")]
+    assert own == ["te amo"]

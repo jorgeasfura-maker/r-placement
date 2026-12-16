@@ -44,6 +44,8 @@ _SKIP = (
 )
 _STICKER = ("sticker omitido", "sticker omitted")
 STICKER = "[sticker]"
+_AUDIO = ("mensaje de voz omitido", "audio omitido", "audio omitted", "voice message omitted")
+AUDIO = "[audio]"  # nota de voz: no se puede leer, pero dice que ahí respondiste
 _ONLY_TAG = re.compile(r"^<[^>]*>$")  # "<Mensaje de album>", "<adjunto: ...>"
 
 # Cómo aparece tu nombre cuando exportas desde tu propio teléfono.
@@ -135,7 +137,10 @@ def parse_messages(raw: str) -> list[Message]:
     out = []
     for m in messages:
         low = m.text.lower()
-        if any(s in low for s in _STICKER):
+        if any(s in low for s in _AUDIO):
+            m.text = AUDIO
+            out.append(m)
+        elif any(s in low for s in _STICKER):
             m.text = STICKER  # un sticker también es una forma de responder
             out.append(m)
         elif m.text and not _ONLY_TAG.match(m.text) and not any(s in low for s in _SKIP):
@@ -184,27 +189,48 @@ def build_pairs(raw: str, owner: str, max_gap_hours: float = 24.0) -> tuple[list
 
     Un par es un turno de otra persona seguido de tu turno, si respondiste dentro de max_gap_hours.
     """
+    pairs, own_texts, _ = analyze(raw, owner, max_gap_hours)
+    return pairs, own_texts
+
+
+def _text(msgs: list[Message]) -> str:
+    return "\n".join(m.text for m in msgs if m.text != AUDIO)
+
+
+def analyze(raw: str, owner: str, max_gap_hours: float = 24.0) -> tuple[list[Pair], list[str], list[dict]]:
+    """Pares de aprendizaje, tus mensajes escritos, y mensajes que contestaste solo con audio.
+
+    Los que contestaste con audio sirven para practicar: la app te los muestra para que escribas
+    cómo responderías, y así aprende de casos reales que de otro modo se pierden.
+    """
     owner_l = owner.strip().lower()
     turns = group_turns(parse_messages(raw))
-    own_texts = [m.text for t in turns if t.sender.lower() == owner_l for m in t.messages]
+    own_texts = [m.text for t in turns if t.sender.lower() == owner_l for m in t.messages if m.text != AUDIO]
     pairs: list[Pair] = []
+    practice: list[dict] = []
     for prev, cur in zip(turns, turns[1:]):
         if cur.sender.lower() != owner_l or prev.sender.lower() == owner_l:
             continue
         delay = (cur.start - prev.end).total_seconds()
         if delay < 0 or delay > max_gap_hours * 3600:
             continue
+        incoming, reply = _text(prev.messages), _text(cur.messages)
+        if not incoming.strip():
+            continue
+        if not reply.strip():
+            practice.append({"contact": prev.sender, "incoming": incoming, "ts": cur.start.isoformat()})
+            continue
         pairs.append(
             Pair(
                 contact=prev.sender,
-                incoming=prev.text,
-                reply=cur.text,
-                reply_parts=len(cur.messages),
+                incoming=incoming,
+                reply=reply,
+                reply_parts=sum(1 for m in cur.messages if m.text != AUDIO),
                 delay_seconds=delay,
                 ts=cur.start,
             )
         )
-    return pairs, own_texts
+    return pairs, own_texts, practice
 
 
 def senders(raw: str) -> list[str]:

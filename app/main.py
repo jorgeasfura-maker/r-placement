@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import audios, humanize, interview, style, whatsapp_import
+from . import audios, humanize, interview, learn, style, whatsapp_import
 from .config import Settings, get_settings
 from .db import Store
 from .drafter import ClaudeLLM, Drafter, NoCredentials
@@ -35,6 +35,15 @@ class CheckIn(BaseModel):
 class ShadowIn(BaseModel):
     contact: str | None = Field(default=None, max_length=200)
     n: int = Field(default=10, ge=1, le=50)
+
+
+class PracticeIn(BaseModel):
+    answer: str | None = Field(default=None, max_length=4000)  # vacío = saltar
+
+
+class LabelIn(BaseModel):
+    text: str = Field(min_length=1, max_length=1000)
+    is_me: bool
 
 
 class GuessIn(BaseModel):
@@ -108,15 +117,16 @@ def create_app(settings: Settings | None = None, store: Store | None = None, llm
             owner = whatsapp_import.detect_owner(raw) or owner
         if not owner or owner.lower() not in (p.lower() for p in people):
             raise HTTPException(400, {"error": "No encontré tu nombre en el chat", "senders": people})
-        pairs, own = whatsapp_import.build_pairs(raw, owner)
+        pairs, own, practice = whatsapp_import.analyze(raw, owner)
         others = [p for p in people if p.lower() != owner.lower()]
         contact_name = contact or (others[0] if len(others) == 1 else "grupo")
         n = store.add_import(contact_name, pairs, own)
+        n_practice = store.add_practice(practice)
         if n:
             # Modo sombra: el agente responde mensajes recientes de este chat sin ver tu respuesta,
             # y se compara contigo. Corre después de contestar, para no hacerte esperar.
             background.add_task(_safe_shadow, contact_name)
-        return {"contact": contact_name, "pairs": n, "own_messages": len(own)}
+        return {"contact": contact_name, "pairs": n, "own_messages": len(own), "practice": n_practice}
 
     def _safe_shadow(contact: str) -> None:
         try:
@@ -271,6 +281,34 @@ def create_app(settings: Settings | None = None, store: Store | None = None, llm
             return {"suggestions": drafter_.suggest_rules()}
         except NoCredentials as e:
             raise HTTPException(422, f"Esto necesita la API de Claude. {e}") from e
+
+    # --- Entrenar: práctica y "¿lo dirías tú?" -------------------------------
+    @app.get("/api/practice/next", dependencies=[Depends(auth)])
+    def practice_next():
+        return {"item": store.next_practice(), "counts": store.practice_counts()}
+
+    @app.post("/api/practice/{practice_id}", dependencies=[Depends(auth)])
+    def practice_answer(practice_id: int, body: PracticeIn):
+        answer = (body.answer or "").strip() or None
+        if not store.answer_practice(practice_id, answer):
+            raise HTTPException(404, "No existe ese mensaje")
+        return {"ok": True}
+
+    @app.get("/api/train/next", dependencies=[Depends(auth)])
+    def train_next():
+        det = drafter_.detector()
+        labeled = {l["text"] for l in store.labels()}
+        text = learn.training_item(det, store.own_texts(), store.incoming_texts(), labeled)
+        return {"text": text, "labeled": len(labeled)}
+
+    @app.post("/api/train", dependencies=[Depends(auth)])
+    def train_label(body: LabelIn):
+        store.add_label(body.text.strip(), body.is_me)
+        return {"ok": True, "labeled": len(store.labels())}
+
+    @app.get("/api/contact-words", dependencies=[Depends(auth)])
+    def contact_words():
+        return drafter_.contact_words()
 
     # --- Entrevista de criterio -------------------------------------------
     def _progress() -> dict:

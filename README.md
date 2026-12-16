@@ -24,6 +24,10 @@ El diseño completo está en el documento de diseño del proyecto ("Diseño v1: 
 - **Estilo según la hora**: usa cómo escribes en la mañana, tarde, noche o madrugada, y si es fin de semana, cuando hay suficientes ejemplos.
 - **Modo sombra**: al importar un chat, el agente responde tus 10 mensajes más recientes sin ver lo que tú contestaste y se compara contigo. Con Claude, esas diferencias alimentan las reglas que te propone.
 - **Prueba a ciegas**: un juego que muestra tu respuesta real y la del agente, y mide semana a semana si aún las distingues. Necesita borradores hechos con Claude.
+- **Practicar** (pestaña Entrenar): los mensajes que respondiste con un audio quedan guardados al importar; la app te los muestra para que escribas cómo los responderías, y cada respuesta se vuelve un ejemplo tuyo.
+- **¿Lo dirías tú?** (pestaña Entrenar): te muestra mensajes reales en los que el detector duda (tuyos o de tus contactos) y tú dices si los escribirías; el detector aprende de cada respuesta.
+- **Reglas desde tus correcciones sin API**: busca cambios que repites al corregir (palabras que reemplazas, punto final, mayúscula, largo, emojis) y te los propone como reglas. Las del tipo `Escribir "x" en vez de "y"` se aplican solas a cada borrador.
+- **Lo que dices con cada persona**: palabras y emojis que usas con alguien mucho más que con el resto; se muestran en Mi estilo y el agente las usa al redactar.
 - **Mide la aprobación por contacto**: qué porcentaje de borradores envías sin cambios.
 
 ## Modo local (solo este computador)

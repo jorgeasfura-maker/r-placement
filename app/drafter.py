@@ -8,7 +8,7 @@ from typing import Literal, Protocol
 import anthropic
 from pydantic import BaseModel, Field
 
-from . import audios, examples, humanize, interview, redlist, style, whatsapp_import
+from . import audios, examples, humanize, interview, learn, redlist, style, whatsapp_import
 from . import detector as detector_mod
 from .db import Store
 
@@ -139,11 +139,25 @@ class Drafter:
         c = self._learned()
         det = c.get("detector")
         if det is None or (evaluate and det.accuracy is None and det.ready):
-            positives = self.store.own_texts()
-            negatives = self.store.incoming_texts() + self.store.rejected_proposals()
+            labels = self.store.labels()
+            positives = self.store.own_texts() + [l["text"] for l in labels if l["is_me"]]
+            negatives = (self.store.incoming_texts() + self.store.rejected_proposals()
+                         + [l["text"] for l in labels if not l["is_me"]])
             det = detector_mod.train(positives, negatives, evaluate=evaluate)
             c["detector"] = det
         return det
+
+    def contact_words(self) -> dict:
+        c = self._learned()
+        if "words" not in c:
+            by_contact = {x["contact"]: self.store.own_texts(x["contact"]) for x in self.store.contacts()}
+            c["words"] = learn.contact_words(by_contact)
+        return c["words"]
+
+    def _apply_rules(self, text: str) -> str:
+        for old, new in learn.rule_swaps([r["text"] for r in self.store.rules()]):
+            text = humanize._replace_word(text, old, new)
+        return text
 
     def rhythm(self, contact: str | None = None) -> dict:
         c = self._learned()["prof"]
@@ -176,6 +190,11 @@ class Drafter:
             lines.append(f"- Relación: {info['relation']}")
         if info.get("notes"):
             lines.append(f"- Notas de {self.owner}: {info['notes']}")
+        cw = self.contact_words().get(contact)
+        if cw and cw["words"]:
+            lines.append(f"- Palabras que {self.owner} usa con esta persona más que con nadie: {', '.join(cw['words'])}")
+        if cw and cw["emojis"]:
+            lines.append(f"- Emojis que usa con esta persona: {' '.join(cw['emojis'])}")
         return "\n".join(lines)
 
     def _pool(self, exclude_id: int | None = None) -> list[dict]:
@@ -255,6 +274,10 @@ class Drafter:
     def _finish(self, contact: str, incoming: str, context: list[str], result: dict, hour: int | None) -> dict:
         prof = self.rhythm(contact)
         similar = result.pop("_similar", [])
+        # tus reglas confirmadas del tipo 'Escribir "x" en vez de "y"' se aplican siempre
+        result["reply"] = self._apply_rules(result["reply"])
+        for alt in result.get("alternatives", []):
+            alt["text"] = self._apply_rules(alt["text"])
         is_red = result["category"] == "lista_roja"
         result["context_used"] = len(context)
         result["parts"] = humanize.split_parts(result["reply"], prof)
@@ -399,7 +422,9 @@ class Drafter:
         if not edits:
             return []
         if self.llm is None:
-            raise NoCredentials("No hay credencial de Claude configurada.")
+            # sin API: busca los cambios que repites, sin modelo de lenguaje
+            existing = {r["text"].split(" (")[0] for r in self.store.rules()}
+            return [s for s in learn.mine_edits(edits) if s.split(" (")[0] not in existing]
         system = (
             f"Analizas cómo {self.owner} corrige los borradores de su asistente. Propón como máximo 8 "
             "reglas cortas y concretas, en español, que expliquen los cambios repetidos "
