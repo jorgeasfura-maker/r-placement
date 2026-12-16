@@ -109,6 +109,8 @@ def rule_swaps(rules: list[str]) -> list[tuple[str, str]]:
 # --- tus palabras con cada persona --------------------------------------------------------
 def contact_words(by_contact: dict[str, list[str]], k: int = 8) -> dict[str, dict]:
     """Palabras y emojis que usas con cada persona mucho más que con el resto."""
+    # los textos largos suelen ser pegados o reenviados (código, artículos): no son tu forma de hablar
+    by_contact = {c: [t for t in texts if len(t) <= 280 and "http" not in t] for c, texts in by_contact.items()}
     counts = {c: Counter(w for t in texts for w in _words(t) if len(w) > 1) for c, texts in by_contact.items()}
     emojis = {c: Counter(e for t in texts for e in style._EMOJI.findall(t)) for c, texts in by_contact.items()}
     total = Counter()
